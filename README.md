@@ -1,4 +1,4 @@
-# aios v0.1 — local-first GUI agent layer for Fedora/GNOME
+# LoomOS v0.1 — local-first GUI agent layer for Fedora/GNOME
 
 A lightweight local model (Qwen2.5 3B Q4_K_M, CPU-resident on a
 16GB Intel-iGPU laptop) plus a deterministic runtime operates a
