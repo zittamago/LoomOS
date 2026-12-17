@@ -1,0 +1,23 @@
+# Hybrid orchestrator config (user design, 2026-12-16).
+# Pattern B: one 16GB laptop, fully local by default; the external API
+# is a stuck-point advisor that returns a <=300-token design memo,
+# never code.  See HYBRID-DESIGN.md.
+mode: hybrid_minimal  # local_only | hybrid_minimal | api_architect
+
+local:
+  resident_router: "qwen2.5-3b-instruct-q4_k_m"        # Tier 1, CPU resident ~1.9GB
+  resident_worker: "qwen2.5-coder-7b-instruct-q4_k_m"  # Tier 2, resident ~4.7GB
+  fallback_14b: "qwen2.5-coder-14b-instruct-q4_k_m"    # local_only only, llama-swap ~8.9GB
+  max_local_retries: 3
+
+api_guard:
+  enabled: true                 # forced false when mode is local_only
+  require_confirm: true         # show estimate + reason, ask [y/N]
+  compress_before_send: true    # local 3B + static script, <=1500 input tokens
+  max_input_tokens: 1500
+  max_output_tokens: 400        # memo only; full code is rejected
+  max_calls_per_task: 1
+  daily_input_token_budget: 20000
+  triggers:
+    - rollback_after_max_retries
+    - explicit_cli_flag

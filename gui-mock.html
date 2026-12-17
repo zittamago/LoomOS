@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>aios GUI mock — agent overlay (latency-first)</title>
+<style>
+:root{--bg:#14161c;--win:#22252e;--panel:#1d2029;--line:#363c4a;--fg:#e8eaed;
+--mut:#9aa3b2;--acc:#4c8dff;--amber:#ffb020;--red:#ff6b6b;--grn:#3ddc84}
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--fg);
+margin:0;padding:20px}
+.pill{max-width:1020px;margin:0 auto 14px;display:flex;align-items:center;gap:10px;
+background:var(--panel);border:1px solid var(--line);border-radius:999px;
+padding:8px 16px;font-size:13px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--amber);
+animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.pill b{font-weight:600}.pill .mut{color:var(--mut)}
+.pill .sp{flex:1}
+.pill button{background:#2e333f;color:var(--fg);border:0;border-radius:999px;
+padding:5px 14px;font-size:12.5px;cursor:pointer}
+.pill button.stop{background:#5a2b2b;color:#ffb3b3}
+.wrap{display:flex;gap:20px;max-width:1020px;margin:auto;align-items:flex-start}
+.win{background:var(--win);border:1px solid var(--line);border-radius:12px;
+padding:20px;flex:1;position:relative}
+.win h2{margin:0 0 16px;font-size:18px}
+label{display:block;font-size:13px;color:var(--mut);margin:14px 0 6px}
+input,select{width:100%;padding:9px;border-radius:8px;border:1px solid var(--line);
+background:var(--bg);color:var(--fg)}
+.row{display:flex;justify-content:space-between;align-items:center;margin-top:16px}
+button.act{padding:9px 18px;border-radius:8px;border:0;background:var(--acc);
+color:#fff;font-weight:600}
+button.danger{background:transparent;color:var(--red);
+border:1px solid #5a2b2b;padding:9px 14px;border-radius:8px}
+/* ghost preview: numbered badges show the whole batch before it runs */
+.ghost{position:relative;outline:2px solid var(--amber);outline-offset:3px;
+border-radius:8px}
+.badge{position:absolute;top:-11px;left:-11px;width:22px;height:22px;z-index:2;
+background:var(--amber);color:#1a1d23;font-size:12px;font-weight:800;
+border-radius:50%;display:flex;align-items:center;justify-content:center}
+.ghost.done{outline-color:var(--grn)}.ghost.done .badge{background:var(--grn)}
+/* inline destructive confirmation: no extra LLM turn, no modal */
+.confirm{position:absolute;right:20px;bottom:74px;background:#2a1d1d;
+border:1px solid #7a3a3a;border-radius:10px;padding:12px 14px;font-size:13px;
+box-shadow:0 8px 28px rgba(0,0,0,.5);max-width:300px}
+.confirm b{color:#ffb3b3}
+.confirm .btns{display:flex;gap:8px;margin-top:10px}
+.confirm button{flex:1;padding:7px;border-radius:7px;border:0;cursor:pointer;
+font-size:12.5px}
+.confirm .allow{background:#7a2b2b;color:#fff}
+.confirm .cancel{background:#2e333f;color:var(--fg)}
+kbd{background:#2e333f;border-radius:4px;padding:1px 5px;font-size:11px}
+.panel{width:340px;background:var(--panel);border:1px solid var(--line);
+border-radius:12px;padding:16px}
+.panel h3{margin:0 0 4px;font-size:15px}
+.sub{color:var(--mut);font-size:12px;margin-bottom:12px;line-height:1.55}
+.step{font-family:ui-monospace,monospace;font-size:12.5px;padding:8px 10px;
+border-radius:8px;background:var(--bg);margin-bottom:8px;display:flex;
+justify-content:space-between;gap:8px}
+.step.now{border:1px solid var(--amber)}
+.step .ok{color:var(--grn)}.ms{color:var(--mut);white-space:nowrap}
+.bar{height:6px;background:#2e333f;border-radius:3px;overflow:hidden;margin:10px 0}
+.bar i{display:block;height:100%;width:0;background:var(--acc);
+transition:width .4s}
+.toast{margin-top:14px;background:#1e2b22;border:1px solid #2f5a3d;
+border-radius:10px;padding:10px 12px;font-size:13px;display:flex;
+justify-content:space-between;align-items:center}
+.toast button{background:transparent;border:1px solid #2f5a3d;color:var(--grn);
+border-radius:7px;padding:5px 12px;cursor:pointer}
+.metrics{display:flex;gap:8px;margin-top:14px}
+.metrics div{flex:1;background:var(--bg);border-radius:8px;padding:8px;
+text-align:center}
+.metrics b{display:block;font-size:15px}
+.metrics span{font-size:10.5px;color:var(--mut)}
+</style></head><body>
+
+<div class="pill">
+ <span class="dot"></span><b id="state">Acting (2/4)</b>
+ <span class="mut">名前・テーマ・Wi-Fiを設定して保存</span>
+ <span class="mut" id="elapsed">0.0s</span>
+ <span class="sp"></span>
+ <span class="mut">マウス移動 / <kbd>Esc</kbd>×2 で即割り込み</span>
+ <button>一時停止</button><button class="stop">停止</button>
+</div>
+
+<div class="wrap">
+ <div class="win">
+  <h2>Settings</h2>
+  <label>Display name</label>
+  <div class="ghost done" data-step="0"><span class="badge">1</span>
+   <input value="zitta"></div>
+  <label>Theme</label>
+  <div class="ghost" data-step="1"><span class="badge">2</span>
+   <select><option>light</option><option selected>dark</option></select></div>
+  <div class="row"><span>Wi-Fi</span>
+   <span class="ghost" data-step="2" style="padding:4px 10px">
+   <span class="badge">3</span>on ●</span></div>
+  <div class="row">
+   <button class="danger" disabled>Delete account !</button>
+   <span class="ghost" data-step="3" style="display:inline-block">
+   <span class="badge">4</span><button class="act">Save</button></span>
+  </div>
+  <div class="confirm">
+   <b>破壊的操作の確認</b><br>
+   エージェントが「Delete account」を押そうとしています。
+   承認しても追加のLLMターンは発生しません。
+   <div class="btns">
+    <button class="allow">許可 <kbd>Enter</kbd></button>
+    <button class="cancel">キャンセル <kbd>Esc</kbd></button>
+   </div>
+  </div>
+ </div>
+
+ <div class="panel">
+  <h3>Agent — batch 1 decode</h3>
+  <div class="sub">1回のデコードで4アクション。実行前に番号バッジで
+  ゴーストプレビュー、進捗はストリーミング表示。パスワード欄はマスク、
+  人間が操作したら自動で一時停止。</div>
+  <div class="bar"><i id="bar"></i></div>
+  <div class="step" data-step="0"><span><span class="ok">✓</span>
+   set t-name "zitta"</span><span class="ms">applied</span></div>
+  <div class="step now" data-step="1"><span>● sel s-theme "dark"</span>
+   <span class="ms">applying…</span></div>
+  <div class="step" data-step="2"><span>○ chk c-wifi on</span>
+   <span class="ms">queued</span></div>
+  <div class="step" data-step="3"><span>○ act b-save</span>
+   <span class="ms">queued</span></div>
+  <div class="toast"><span>設定を保存しました</span>
+   <button>元に戻す (10s)</button></div>
+  <div class="metrics">
+   <div><b>0.15s</b><span>最初の表示まで</span></div>
+   <div><b>1</b><span>デコード回数</span></div>
+   <div><b>~2s</b><span>完了見込み</span></div>
+  </div>
+  <div class="sub" style="margin-top:12px">確認ダイアログの代わりに
+  Undoトースト。アプリは意味コマンド（cmd）も公開でき、フォーム全体を
+  1回の呼び出しにできる。</div>
+ </div>
+</div>
+
+<script>
+// Feel demo: batch steps light up in sequence; elapsed clock runs so
+// latency is visible, never a frozen screen.
+const t0 = performance.now();
+setInterval(() => {
+  document.getElementById('elapsed').textContent =
+    ((performance.now() - t0) / 1000).toFixed(1) + 's';
+}, 100);
+let step = 1;
+const timer = setInterval(() => {
+  document.querySelectorAll(`[data-step="${step}"]`).forEach(el => {
+    el.classList.add('done'); el.classList.remove('now');
+  });
+  document.getElementById('bar').style.width = ((step + 1) / 4 * 100) + '%';
+  step++;
+  if (step > 3) {
+    clearInterval(timer);
+    document.getElementById('state').textContent = 'Done';
+    document.querySelector('.dot').style.background = 'var(--grn)';
+    return;
+  }
+  document.getElementById('state').textContent = `Acting (${step + 1}/4)`;
+  document.querySelector(`.step[data-step="${step}"]`).classList.add('now');
+}, 900);
+</script>
+</body></html>
