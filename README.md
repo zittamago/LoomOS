@@ -1,213 +1,124 @@
-# LoomOS v0.1 — local-first GUI agent layer for Fedora/GNOME
+# LoomOS v0.3 — Local-First AI-Native OS & GUI Layer for Fedora/GNOME
 
-A lightweight local model (Qwen2.5 3B Q4_K_M, CPU-resident on a
-16GB Intel-iGPU laptop) plus a deterministic runtime operates a
-real desktop. Design rule: **what can be decided deterministically
-is decided deterministically (0 model decodes); the model is the
-fallback, not the protagonist.** Runtime is fully offline.
-Cloud AI is used, optionally and only at initial setup, to
-generate per-app knowledge packs (declarative data, validated
-locally, regression-gated); an optional hybrid mode asks an
-external advisor for a ~300-token memo only when truly stuck —
-the advisor never writes code.
+LoomOS is a local-first AI-native OS and GUI operation layer built for **16GB shared-RAM Intel iGPU laptops** (Fedora 45 / GNOME / Wayland / AT-SPI2 — **no CUDA required**).
 
-## How it works
+Design principle: **what can be decided deterministically is decided deterministically (0 model decodes); local models run strictly offline (`local_only`) inside a single 16GB-safe `SwapSlot`, and every execution claim is deterministically verified (`false_success = 0`).** Cloud AI is used only optionally at initial setup/tuning time; runtime makes zero external network calls.
 
-1. **Observation**: AT-SPI2 tree pruned to a line-format semantic
-   tree (330–596 tokens on LibreOffice/Firefox/Vivaldi,
-   ~230 on GNOME Settings).
-2. **Typed actions + GBNF**: per-snapshot grammar for llama.cpp;
-   only currently valid ids/options are representable.
-3. **Containment**: escape routes (wait/window-close/empty done/
-   early commit) are removed from the grammar until progress;
-   commit gates, exactly-once, verified `done`, destructive gate.
-4. **Rule + native driver layer**: boundary is toolkit/protocol
-   family, not app — native-gnome (gsettings/file IO),
-   at-spi-gtk, cdp-chromium, webdriver-bidi-firefox,
-   uno-libreoffice, file-direct, clipboard-fallback.
-   Setup probing (`eval/run_setup_e2e.py`) inventories the
-   machine and writes a validated pack + driver map per app.
-5. **Routing (practical-v2)**: compound = 7B-first + rules;
-   simple = rules+3B first; failure = clean-slate retry
-   (state reset, one-line ban summary, no failure trajectory);
-   coding = 7B instruct + ChatML ×3 with rollback.
+---
 
-## Measured results (route breakdown, not just scores)
+## Architecture (v0.3)
 
-Hardware: dynabook G83/KV (i5-1250P, 16GB, Iris Xe), 3B CPU
-decode 22.15 tok/s at t=8 (Vulkan 12.5 — CPU-resident wins);
-7820 (Quadro P4000) for mock/practical suites. Qwen2.5 Q4_K_M.
+```text
+┌────────────────────────────────────────────────────────────────────┐
+│ Upper Agent Harness (Two Choices)                                  │
+│  A) DeepSeek Harness Plan B (`dsh-loomos/loomos-overlay.yml`)      │
+│     @deepseek-ai/dsh headless, telemetry/cloud/web disabled,       │
+│     99.9% KV cache hit, 6 lean OS-root MCP tools                   │
+│  B) Unified Python CLI / REPL (`python3 -m aios.loomos`)           │
+│     Auto-router (3b-gui ⇄ 9b-fast ⇄ 9b-think), multi-turn memory   │
+└───────────────────────────────┬────────────────────────────────────┘
+                                │ 127.0.0.1 HTTP (OpenAI SSE) + MCP stdio/HTTP
+                                ▼ (strict local_only)
+┌────────────────────────────────────────────────────────────────────┐
+│ OS-Root Native Rust Daemon (`loomosd/`, 2.9 MB, zero TLS linked)   │
+│  • Native AT-SPI2 / D-Bus (`zbus` + `Cache.GetItems`): 27ms / 7MB  │
+│  • 16GB Single `SwapSlot` (3b-gui ⇄ 9b-fast/think, 0s toggle)      │
+│  • Whitelisted read-only OS diagnostics + 0-token NICOLA detector  │
+│  • 2-phase confirmed `FIX_CATALOG` (`confirm_token` + post-verify) │
+└───────────────────────────────┬────────────────────────────────────┘
+                                │
+                                ▼
+┌────────────────────────────────────────────────────────────────────┐
+│ Separated Headless AI Desktop (`aios/isolated_desktop.py` + C shim)│
+│  • Independent `mutter --headless` + D-Bus + AT-SPI2 (`0 px` on    │
+│    human display, 0.15–0.39 ms attach, 0.22–0.63 s PNG preview)    │
+│  • `os_bridge/libloomos_gtk4_a11y.c` GTK4/Adwaita A11y preload     │
+│  • Human real desktop: read-only diag auto, writes require confirm │
+└────────────────────────────────────────────────────────────────────┘
+```
 
-### Mock 32 (regression gate, synthetic — not real-app performance)
-| condition | ok | wall |
+### Local Model Roles (16GB Shared-RAM Safe, CPU `-ngl 0`)
+- **`3b-gui` (GUI operator)**: `Qwen2.5-3B-Instruct Q4_K_M` + `v1-step30` GUI-prior LoRA (`llama-server /completion` + per-snapshot GBNF constrained decoding, `SwapSlot` switch ~`1.96s`, ~`9.7 GiB` RAM available).
+- **`9b-fast` / `9b-think` (Architect / Planner / Coder / OS Assistant)**: Single `Qwen3.5-9B Q4_K_M` process (`-ngl 0 -t 8 -np 1 --reasoning auto --reasoning-budget 512`, `ngram-mod` disabled, ~`7.7 tok/s` CPU vs `5.8 tok/s` Vulkan Iris Xe).
+  - **Dynamic 0.00s per-request thinking toggle**: Dynabook probe measured `enable_thinking=False` at **`1.68s / 4 tok`** vs `enable_thinking=True` at **`37.31s / 285 tok`** (22× slower). Fast Q&A, OS diagnostics, GBNF JSON planning, and coding attempt 1 use `9b-fast`; deep design and failed coding retries automatically engage bounded `9b-think` without reloading the server. Whenever GBNF `grammar` or structured `tools` are present, `enable_thinking` is forced `False`.
+
+---
+
+## Measured Results (Dynabook G83/KV: i5-1250P, 16GB, Iris Xe, Fedora 45)
+
+Every score is reported with its **route breakdown** (`9b_fast` / `9b_think` / `3b_gui` decodes, `rule`, `native`, `swaps`, wall-clock time) and `false_success = 0`.
+
+### 1. Rust `loomosd` vs Python `PyGObject` Native AT-SPI2 Benchmark (8 live GNOME apps)
+| Implementation | Walk latency | Process RSS | Speedup / RAM |
+|---|---:|---:|---|
+| Python `aios.live` (PyGObject) | `1,213.25 ms` | `43.71 MB` | baseline |
+| **Rust `loomosd` (`zbus` + `Cache.GetItems`)** | **`27.28 ms`** | **`6.92 MB`** | **`44.5×` faster, `6.3×` lower RAM** |
+
+### 2. DeepSeek Harness (`dsh`) + Rust `loomosd` Plan B Live E2E
+- Prompt: Japanese NICOLA garble symptom (`"こんにちはがきつめめめくさくはうとなっています..."`, read-only diagnose + propose fix without mutating)
+- Result: **`DSH_RC=0`**, `false_success = 0`, `local_only = true`, human desktop untouched (`typing_method=0`, `toolkit_a11y=true`, `bouncekeys=false`)
+- Route breakdown: `9b_fast=3`, `9b_think=0`, `3b_gui=0`, `swaps=0`, wall `88.1s`, KV cache hit **`99.9%`** (`2017/2018` tok), `loomosd` RSS **`5.46 MB`**, `dsh` peak RSS **`218.5 MB`**, swap used `0 MB`.
+
+### 3. Production Orchestra v2 E2E (9/9 Units, Empty Dir, Zero Intervention)
+- Ran `eval/run_orchestra_production_e2e.py` end-to-end (`1,823.0s`, `all_ok=true`, `false_success=0`, `human_desktop_untouched=true`, live PipeWire before/after PNG previews captured):
+  - **Phase 0–1 (`Qwen3.5-9B`)**: 1-shot DAG Architect → 5-commit atomic Git repo (`domain/`, `ui/`, 24 tests) → brand-new GTK4+Libadwaita app verified live inside the isolated headless AI desktop.
+  - **Phase 2 (Pure `Qwen2.5-3B` LoRA, `rule=0`, `packs=()`, `native=0`)**: operated the brand-new 9B-built GTK4 app (`execute_gui_subgoals`), real Fedora GTK4 `zenity --list --checklist`, `zenity --list --radiolist`, and GNOME Settings (`Accessibility > Typing > Bounce Keys ON`) inside the separated AI desktop.
+
+### 4. Auto-Router & OS-Env Tuning Live Verification (`aios/auto_router.py`, `aios/os_env.py`)
+- **Continuous 5-step auto-switch**: `chat_fast` (`11.64s`, cold 9B load) → `chat_think` (`0.00s` swap, `71.06s`) → `coding` (`0.00s` swap, `45.16s`, 1-decode test pass) → `gui_simple` (`SwapSlot 1.96s` → pure `3b-gui` 3 decodes, `zenity` checklist OK) → CLI `--json` smoke OK (`11.79s`).
+- **5-turn Japanese IME + multi-turn chat replay**: Turn 1 latency reduced from `73.29s` (generic multi-OS boilerplate) to `14.45s` (Fedora-native, 0 other-OS leakage, `diag_errs=[[]]`, multi-turn context preserved across Turns 4–5).
+
+### 5. Historical v0.1 Regression Baselines (Preserved, Not Overturned)
+| Suite | Score | Route breakdown / honest reading |
 |---|---|---|
-| escalation 3B→7B (no containment) | 8/32 | 587.5s |
-| + escape containment | 25/32 | 469.3s |
-| contained-v3 | 31/32 | 436.9s |
-| contained-v3 + rules | 32/32 | 30.7s |
+| Mock 32 (synthetic regression gate) | `32/32` (`30.7s`) | `contained-v3 + rules` (without containment: `8/32`, `587.5s`) |
+| Practical 12 (compound/artifact/coding) | `11/12` (`50` decodes) | `practical-v2` (3B alone `5/12`, 7B alone `6/12`) |
+| Tier 1 GNOME standard 14 | `14/14` | GUI rules `9`, native bypass `5`, LLM decodes `0` |
+| Tier 2 LibreOffice / Firefox / Vivaldi 7 | `6/7` | UNO `3`, CDP `1`, rules `2` (Vivaldi bookmark flake) |
+| Tier 3 holdout 12 (first unseen / after shape fixes / Tier 3c) | `0/12` → `11/12` → `12/12` | First-contact generalisation was **not** solved by rules alone; see [UNKNOWN-APP.md](UNKNOWN-APP.md) |
 
-### Practical 12 (compound 4 / artifact 4 / coding 4)
-| condition | ok | decodes | tokens |
-|---|---|---|---|
-| 3B alone | 5/12 | 64 | 57,332 |
-| 7B alone | 6/12 | 69 | 60,462 |
-| naive 3B→7B escalation | 5/12 | 96 | 85,526 |
-| advisor-oracle (upper bound) | 6/12 | 133 | 117,593 |
-| **practical-v2** | **11/12** (4/4, 4/4, 3/4) | 50 | 35,187 |
+---
 
-Stable across two full runs. Sole failure: csv-quoting —
-a perfect advisor memo did not rescue it (execution/format
-failure, not diagnosis). Coder-7B rejected by measurement
-(raw 0/4, ChatML 1/4 vs instruct+ChatML 3/4).
+## Known Limitations (Honest Status)
 
-### Real apps (dynabook, backend-scored)
-| suite | ok | route |
-|---|---|---|
-| Tier1 GNOME standard 14 | 14/14 | GUI rules 9, native bypass 5 (gsettings 3, file API 2), LLM decodes 0 |
-| Tier2 heterogeneous 7 (LibreOffice/Firefox/Vivaldi) | 6/7 | UNO 3, CDP 1, rules 2; failure = Vivaldi bookmark flake |
-| Tier3 holdout 12 (first unseen run) | **0/12** | rules/native covered known shapes only; 3B alone closed none |
-| Tier3b holdout 12 (after shape-level fixes) | 11/12 | decodes ≈0 on passes |
-| Tier3c holdout 12 (corrected definitions) | 12/12 | decodes 0 except editor (1) |
+- **AT-SPI / Portal gaps**: `file-chooser` portal (`AT-SPI` exposes 0 children) remains open.
+- **Unseen non-Settings widget families**: Keybinding / list / color / spinbutton shapes (`EG–EN`) scored `0/8` on first contact under v2 nav-only packs; value-contract `schema=3` packs are offline-verified (`15` target packs) and awaiting live replay.
+- **Rust native actuation**: `loomosd` natively performs AT-SPI2 observation, OS diagnostics, confirmed fixes, SwapSlot routing, OpenAI SSE, and MCP; `ai_desktop_gui_run` currently delegates GUI actuation to the verified Python 3B operator (`aios.loomos --mode 3b --gui`).
+- **Unverified optional paths**: External cloud advisor API call and Unity Editor live compile have not been executed live.
 
-Read Tier3 honestly: generalisation was **not** established on
-first contact; shape-level driver/rule coverage generalises
-within known families. This is not proof of autonomous 3B GUI
-judgement on arbitrary unseen apps.
+---
 
-## Known limitations
+## Quickstart & Verification (Fedora 45)
 
-- AT-SPI actuation is toolkit-fragmented: focusable rows with
-  `n_actions=0`, `set_text_contents` refusals (LibreOffice,
-  Chromium), Wayland synthetic-input restrictions, screensaver
-  lock disabling typing. Native/protocol drivers exist because
-  of this, and native successes are labelled native, not GUI.
-- Free-form web operation, unknown-app first contact, and
-  locked-screen/background execution are experimental.
-- Coding: small test-backed fixes only; format-precision tasks
-  (csv-quoting) and design-level changes are out of scope.
-- Unknown fresh apps: ~3-4/8 no-pack, ~5-6/8 with-pack (I-K);
-  checklist and file-chooser shapes still open; intent-term
-  coverage gaps (notifications/hot-corners/idle-activation).
-- Setup-pack cloud generation, signing/distribution, external
-  advisor call, and 14B swap are designed/policy-implemented,
-  not connected end-to-end. Distillation waits for format freeze.
+### Tests & Preflight
+```bash
+# Rust OS-root daemon tests (5/5 OK) & release build
+cd loomosd && cargo test && cargo build --release
 
-## Run
-
-```sh
-python3 -m unittest discover -s tests   # 715 tests
-python3 eval/preflight.py
-DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus \
-  python3 eval/run_setup_e2e.py --out ~/aios-setup-packs
+# Python core & regression test suite (1,846/1,846 OK, skipped=4)
+cd .. && python3 -m unittest discover -s tests
+python3 eval/preflight.py   # PREFLIGHT OK (32 checks)
 ```
 
-No third-party Python dependencies for the core. Real-app runs
-need Fedora/GNOME, AT-SPI, llama.cpp + Qwen2.5 GGUF, and
-`toolkit-accessibility=true` (setup probing reports it).
+### Run LoomOS
+```bash
+# 1) Plan B: DeepSeek Harness + Rust loomosd (local_only, 6 OS-root MCP tools)
+./dsh-loomos/loomos-dsh.sh "こんにちはがきつめめめくさくはうとなっています。原因を診断してローマ字へ戻す提案を出して"
 
-## v0.1 scope
+# 2) Rust loomosd CLI (native AT-SPI2 snapshot / OS diag / systemd --user unit)
+./loomosd/target/release/loomosd snapshot --max-nodes 80
+./loomosd/target/release/loomosd diag ime_status --symptom "こんにちはがきつめめめくさくはう"
+./loomosd/target/release/loomosd install-systemd
 
-aios-core (observation/pruning, containment, routing) +
-native-gnome/at-spi-gtk/clipboard-fallback drivers +
-reproducible bench (mock32, practical12, Tier1, Tier3 holdouts).
-CDP/UNO drivers are included but labelled experimental.
-Cloud setup packs and hybrid advisor are opt-in, default off;
-the core claim is **fully offline, 100% local runtime**.
-
-## Unknown-app curve (Sets A–K, fresh surfaces)
-
-Each set: 8 tasks on surfaces never tuned for, definitions
-hash-frozen before first run, backend scoring, no rule additions
-before scoring. G reuses F surfaces (shape coverage, not fresh).
-
-| set | no-pack | with setup-pack | note |
-|---|---|---|---|
-| A | 0/8 | — | menu-hidden, search-select, terminal |
-| B | 0/8 | — | menu ranking, welcome dialog |
-| C | 1/8 | — | first pass, model-driven |
-| D | 1/8 nominal, 0/8 operated | — | 7B rerun identical 0/8 operated |
-| E | 2/8 | — | terminal chord + copy-visible |
-| F | 0/8 | 3/8 | pack = gsettings native only |
-| G (F surfaces) | 5/8 | 8/8 | shape coverage, not fresh |
-| H | 2/8 | 2/8 | fresh; pack net 0 (variance) |
-| I | 3/8 | 6/8 | dialog shapes 3/3; 1 app missing |
-| J | 4/8 | 5/8 | hierarchy anchor + diff-first |
-| K | 3/8 | 5/8 | scale closed; checklist/file open |
-
-Fresh I–K aggregate: no-pack 10/24 (41.7%), with-pack 16/24
-(66.7%), vs 5/56 (8.9%) across earlier fresh sets. Single-set
-peaks reached no-pack 4/8 (J) and with-pack 6/8 (I); the
-3-set average is still ~1 task/set below those bars. Passes
-are overwhelmingly rule/native at ~0 decodes — this is driver
-coverage generalising, not autonomous 3B judgement.
-
-Oracle ceiling (D+H, `ORACLE-CEILING.md`): of 13 operated
-failures only 2 were pure policy misjudgement (~15%); the rest
-were target-absent or identifiable-but-unpressable. That is
-why 7B did not help and why distillation is deferred.
-
-False-success `done`: 0 across unknown sets (backend verify
-rejected every premature done).
-
-## Repository structure
-
-```
-aios/        core: observation/pruning, serialize (anchor+diff),
-             GBNF, containment, rules, live AT-SPI, native drivers,
-             setup-pack schema/probe/apply, orchestrator policy
-eval/        suites + runners (mock32, practical12, Tier1-3,
-             unknown A-K frozen definitions + .sha256, preflight)
-tests/       unit/regression tests (715 at packaging)
-*.md         design + measurement reports (UNKNOWN-APP.md,
-             ORACLE-CEILING.md, REAL-APP-TIER*.md, PUBLIC-DESIGN.md,
-             HYBRID-DESIGN.md, LARGE-PROJECT.md)
-orchestrator.yaml  hybrid advisor config example (opt-in, off)
-gui-mock.html      human-side overlay mock
+# 3) Unified Python REPL / CLI (auto-switches 3b-gui ⇄ 9b-fast ⇄ 9b-think)
+python3 -m aios.loomos
+python3 -m aios.loomos --gui --launch "gnome-control-center" "Turn on Bounce Keys"
 ```
 
-Note: orchestra finishing is being done separately (Antigravity);
-`aios/orchestra.py` / practical routing may change on merge-back.
-Benchmark definitions are hash-frozen; do not edit a frozen set
-to improve its score — add a new set.
+---
 
-## Benchmark reproduction
-
-Offline / any machine (no model, no desktop):
-
-```sh
-python3 -m unittest discover -s tests
-python3 eval/preflight.py
-```
-
-Mock32 + practical12 (needs llama.cpp + Qwen2.5 3B/7B Q4_K_M GGUF;
-7B official GGUF is split — keep both shards together):
-
-```sh
-# see eval/run_orchestra.py --help and eval/run_practical.py --help
-# conditions include escalation-contained-v3-rules and practical-v2
-```
-
-Real-app Tier1/2/3 and unknown sets (Fedora/GNOME, logged-in
-session, AT-SPI, llama-server serving Qwen2.5-3B Q4_K_M CPU
-`-ngl 0 -t 8`, `toolkit-accessibility=true` during runs):
-
-```sh
-export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
-python3 eval/run_setup_e2e.py --out ~/aios-setup-packs   # probe + packs
-python3 eval/run_tier1.py --model    # Tier1 14
-python3 eval/run_tier2.py --model    # Tier2 7 (experimental drivers)
-# unknown: eval/run_unknown_*.py --model ; with-pack via AIOS_PACKS=<dir>
-```
-
-Caveats: runners reset/restore gsettings and test dirs; run on a
-spare account/machine. Scores depend on app versions, locale
-(measured ja_JP UI, English prompts), and installed apps
-(e.g. seahorse missing counted as fail in set I). Report route
-breakdown (rule/native/model decodes) with any score.
-
-## License
-
-MIT — see [`LICENSE`](LICENSE). Third-party notes: Qwen2.5 weights and llama.cpp
-carry their own licenses — do not redistribute weights in-repo;
-link to upstream. Screenshots/logs must be scrubbed of personal
-data before inclusion.
+## Key Documents
+- [UNKNOWN-APP.md](UNKNOWN-APP.md) — Unseen-app evaluation history, failure taxonomy, and current open walls
+- [ARCHITECTURE.md](ARCHITECTURE.md) / [PUBLIC-DESIGN.md](PUBLIC-DESIGN.md) / [HYBRID-DESIGN.md](HYBRID-DESIGN.md) — Core system & hybrid advisor design
+- [ORCHESTRA-16GB.md](ORCHESTRA-16GB.md) — 16GB shared-RAM SwapSlot & orchestra architecture
+- License: MIT ([LICENSE](LICENSE))
