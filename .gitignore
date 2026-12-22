@@ -6,3 +6,6 @@ __pycache__/
 .venv/
 *.log
 .env
+loomosd/target/
+dsh-loomos/node_modules/
+dsh-loomos/.dsh-home/

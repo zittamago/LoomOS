@@ -1,0 +1,138 @@
+# LoomOS Plan B Overlay for DeepSeek Harness (`dsh headless --patch ./loomos-overlay.yml`)
+#
+# Strict local_only (zero DeepSeek cloud / telemetry / web egress!), tuned for 16GB CPU:
+# - Inference: local Rust `loomosd` OpenAI SSE gateway (127.0.0.1:8088, 16GB SwapSlot)
+# - Tools: ONLY 6 lean OS-root Rust MCP tools via `@deepseek-ai/dsh-mcp-client` -> `loomosd mcp`
+#   (`mcp__loomos__os_diagnose`, `mcp__loomos__os_propose_fix`, `mcp__loomos__os_apply_fix`,
+#    `mcp__loomos__ai_desktop_snapshot`, `mcp__loomos__ai_desktop_gui_run`, `mcp__loomos__loomos_status`)
+
+# 1. Strictly disable ALL external cloud / telemetry / web / auth plugins (local_only = 100%)
+- id: session-telemetry-otel
+  disabled: true
+- id: otel
+  disabled: true
+- id: deepseek-auth
+  disabled: true
+- id: deepseek-account
+  disabled: true
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  disabled: true
+- id: remote-access
+  disabled: true
+- id: typert-gateway
+  disabled: true
+- id: session-title-llm
+  disabled: true
+- id: web
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: web-deepseek-api
+  disabled: true
+- id: web-fetch-http
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: upstream-skills
+  disabled: true
+
+# 2. Trim heavy default workspace / multi-agent tools so 9B CPU prefill stays ultra-lean (<1000 tok)
+- id: subagent
+  disabled: true
+- id: agent-team
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: subagent-spawn-in-process
+  disabled: true
+- id: subagent-fork-in-process
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: goal
+  disabled: true
+- id: goal-round-driver
+  disabled: true
+- id: command-goal
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: plan-mode
+  disabled: true
+
+# 3. Route ALL inference to local Rust `loomosd` OpenAI SSE gateway (127.0.0.1:8088, 16GB SwapSlot!)
+- id: llm-pi-ai
+  config:
+    providers:
+      loomos-local:
+        displayName: LoomOS Local (16GB SwapSlot 9B/3B)
+        api: openai-completions
+        apiKeyEnv: LOOMOS_LOCAL_KEY
+        baseURL: http://127.0.0.1:8088/v1
+        defaultContextWindow: 8192
+        defaultMaxTokens: 512
+        models:
+          - id: loomos-auto
+            name: LoomOS Auto (Qwen3.5-9B fast/think)
+            contextWindow: 8192
+            maxTokens: 512
+          - id: loomos-9b-fast
+            name: LoomOS 9B Fast
+            contextWindow: 8192
+            maxTokens: 384
+          - id: loomos-9b-think
+            name: LoomOS 9B Think
+            contextWindow: 8192
+            maxTokens: 1024
+
+- id: agent-default-model
+  config:
+    provider: loomos-local
+    model: loomos-auto
+
+# 4. OS-native compact persona (<200 tokens, Fedora 45 / GNOME / Wayland / IBus-Anthy)
+- id: system-prompt
+  config:
+    personaPrefix: >
+      あなたはLoomOS内蔵のローカルOSアシスタント(Fedora 45 / GNOME / Wayland / IBus-Anthy / 16GB CPU-only / local_only)。
+      対象はこの実環境のみ(Windows/macOSの一般論禁止)。
+      OSやIMEの不調は必ず mcp__loomos__os_diagnose (例: tool_id="ime_status", user_symptom=ユーザー発話) で事実確認し、
+      変更案は mcp__loomos__os_propose_fix でコマンド・影響・戻し方を提示する(未承認のまま mcp__loomos__os_apply_fix は呼ばない・false_success=0)。
+      結論先行・日本語で簡潔に答える。
+
+# 5. Mount LoomOS OS-Root Native Rust MCP Server directly via `@deepseek-ai/dsh-mcp-client`
+- insert:
+    - id: mcp-loomos
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: loomos
+        transport: stdio
+        command: /home/akua/LoomOS/loomosd/target/release/loomosd
+        args:
+          - mcp
+        toolLoading: eager
+        failOnStartupError: true
