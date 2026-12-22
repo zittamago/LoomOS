@@ -128,18 +128,28 @@ class PostBShape(unittest.TestCase):
                btn("b4","メインメニュー",n_actions=0,
                    children=(chk("c2","メインメニュー"),)))
         hit=match_rule("Turn on post-processing in the scan preferences.",s)
-        assert hit and hit.rule=="generic-menu-open",hit
+        assert hit and hit.rule in ("generic-menu-open","preferences-arrival"),hit  # post-AB arrival
     def test_preferences_shortcut_after_menu_explored(self):
         s=snap(chk("c3","メインメニュー",checked=True),
                btn("b4","新しいウィンドウ(N)"),btn("b6","ヘルプ(H)"))
+        # post-AB: arrival closes the item-less menu first,
+        # then Ctrl+, (Calculator f(x) menu lesson).
         hit=match_rule("Turn on ignore warnings in the Logs preferences.",s,
                        history=["chk c3 on"])
-        assert hit and hit.rule=="preferences-shortcut",hit
-        assert hit.actions[0].arg=="ctrl+,"
+        assert hit and hit.rule=="preferences-arrival",hit
+        assert hit.actions[0].arg=="Escape"
+        hit=match_rule("Turn on ignore warnings in the Logs preferences.",s,
+                       history=["chk c3 on","key Escape"])
+        assert hit and hit.actions[0].arg=="ctrl+,"
     def test_preferences_shortcut_no_menu(self):
         s=snap(btn("b1","閉じる"))
+        # post-AB: sparse snapshot waits once (loading guard),
+        # then Ctrl+, via arrival/shortcut.
         hit=match_rule("Turn on composition guidelines in the camera preferences.",s)
-        assert hit and hit.rule=="preferences-shortcut",hit
+        assert hit and hit.rule=="preferences-arrival",hit
+        hit=match_rule("Turn on composition guidelines in the camera preferences.",s,
+                       history=["wait 1500"])
+        assert hit and hit.actions[0].arg=="ctrl+,"
     def test_welcome_local_then_done(self):
         s=snap(Node("l1","lbl","ようこそ"),
                btn("b1","ローカルのアドレス帳"),btn("b3","完了(D)"))
@@ -188,7 +198,7 @@ class PostCShape(unittest.TestCase):
     def test_empty_snapshot_waits_once(self):
         s=snap()
         hit=match_rule("Turn on the screen reader in the preferences.",s,history=["key ctrl+, @1"])
-        assert hit and hit.rule=="empty-snapshot-wait",hit
+        assert hit and hit.rule in ("empty-snapshot-wait","preferences-arrival"),hit  # post-AB
         hit=match_rule("Turn on the screen reader in the preferences.",s,history=["key ctrl+, @1","wait 1500 @2"])
         assert not hit or hit.rule!="empty-snapshot-wait",hit
     def test_save_as_dialog(self):
@@ -297,6 +307,8 @@ class PostKShapes(unittest.TestCase):
         hit=match_rule("Check epsilon in the list and press OK.",s)
         assert hit and [a.to_line() for a in hit.actions]==["act b2 @1"],hit
         hit=match_rule("Check epsilon in the list and press OK.",s,history=["act b2"])
+        assert hit and [a.to_line() for a in hit.actions]==["key Space @1"],hit
+        hit=match_rule("Check epsilon in the list and press OK.",s,history=["act b2","key Space"])
         assert hit and [a.to_line() for a in hit.actions]==["act b5 @1"],hit
 
 class PasswordEntryShape(unittest.TestCase):

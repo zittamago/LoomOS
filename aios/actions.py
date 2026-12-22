@@ -68,7 +68,9 @@ KEYS = ("Enter", "Escape", "Tab", "shift+Tab", "Space",
         "ctrl+d",   # bookmark-page, rule-only (not in grammar)
         "ctrl+,",   # preferences shortcut, rule-only
         "ctrl+u",   # terminal line-clear, rule/live only
-        "ctrl+Enter", "ctrl+Tab", "ctrl+shift+Tab")
+        "ctrl+Enter", "ctrl+Tab", "ctrl+shift+Tab",
+        # Wayland window-activation cycle (live actuator only; never in grammar)
+        "alt+Escape", "alt+Tab")
 GRAMMAR_KEYS = ("Enter", "Escape", "Tab", "shift+Tab", "Space",
                 "Backspace", "Delete", "Home", "End", "PageUp",
                 "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft",
@@ -102,7 +104,21 @@ def canonical_key(raw: str) -> Optional[str]:
     else:
         key = _KEY_NAMES.get(key.casefold(), key)
     canon = "+".join(canon_mods + [key])
-    return canon if canon in KEYS else None
+    if canon in KEYS:
+        return canon
+    # Set DG: alt+<letter/digit> is the GTK mnemonic chord.
+    # Live/rule only -- GRAMMAR_KEYS excludes it, so the model
+    # can never decode it; the actuator sends it only for a
+    # resolved candidate whose label carries that mnemonic
+    # and whose mnemonic is unique in its window
+    # (aios.live._focus_press).  AdwActionRow subpage entries
+    # (タイピング(T)) refuse grab_focus and expose no AT-SPI
+    # action, but Alt+T activates the row (dynabook probe
+    # 2026-12-19, DF slowkeys entry seam).
+    if canon_mods == ["alt"] and len(key) == 1 \
+            and key.isascii() and key.isalnum():
+        return canon
+    return None
 MAX_WAIT_MS = 10_000
 
 
@@ -146,6 +162,7 @@ NATIVE_ALLOWLIST: dict[str, dict[str, object]] = {
         "enable-animations": _BOOL,
         "enable-hot-corners": _BOOL,
         "locate-pointer": _BOOL,
+        "cursor-blink": _BOOL,
     },
     "org.gnome.desktop.session": {
         # Screen-blank idle delay in seconds (uint32 in
@@ -162,6 +179,9 @@ NATIVE_ALLOWLIST: dict[str, dict[str, object]] = {
         "tap-to-click": _BOOL,
         "two-finger-scrolling-enabled": _BOOL,
         "disable-while-typing": _BOOL,
+        "tap-and-drag": _BOOL,
+        "tap-and-drag-lock": _BOOL,
+        "edge-scrolling-enabled": _BOOL,
         # touchpad left-handed is an enum ('mouse'/'left'/
         # 'right') on Fedora 45 -- probe-verified, not bool.
     },
@@ -172,10 +192,12 @@ NATIVE_ALLOWLIST: dict[str, dict[str, object]] = {
     "org.gnome.desktop.sound": {
         "event-sounds": _BOOL,
         "input-feedback-sounds": _BOOL,
+        "allow-volume-above-100-percent": _BOOL,
     },
     "org.gnome.desktop.a11y.applications": {
         "screen-magnifier-enabled": _BOOL,
         "screen-reader-enabled": _BOOL,
+        "screen-keyboard-enabled": _BOOL,
     },
     # Break-reminder booleans + shell log-out visibility:
     # setup-pack probe family (unknown-F pack measurement).
@@ -206,6 +228,9 @@ NATIVE_ALLOWLIST: dict[str, dict[str, object]] = {
     "org.gnome.mutter": {
         "edge-tiling": _BOOL,
         "dynamic-workspaces": _BOOL,
+        "workspaces-only-on-primary": _BOOL,
+        "attach-modal-dialogs": _BOOL,
+        "auto-maximize": _BOOL,
     },
     "org.gnome.desktop.search-providers": {
         "disable-external": _BOOL,
@@ -216,6 +241,69 @@ NATIVE_ALLOWLIST: dict[str, dict[str, object]] = {
     "org.gnome.desktop.wm.preferences": {
         "audible-bell": _BOOL,
         "visual-bell": _BOOL,
+        "auto-raise": _BOOL,
+        "focus-new-windows": ("smart", "strict"),
+    },
+    # Post-M allowlist families (pack-probeable bool only):
+    # power / sound / mutter / a11y-interface rows that died
+    # L4 in M; intent mapping remains pack data.
+    "org.gnome.settings-daemon.plugins.power": {
+        "idle-dim": _BOOL,
+        "ambient-enabled": _BOOL,
+        "power-button-action": ("interactive", "suspend",
+                                "hibernate", "poweroff",
+                                "nothing"),
+    },
+    "org.gnome.desktop.a11y": {
+        "always-show-universal-access-status": _BOOL,
+        "always-show-text-caret": _BOOL,
+    },
+    # Post-N families (set O): privacy / calendar / datetime /
+    # location / media-handling bool rows, pack-probeable only.
+    "org.gnome.desktop.privacy": {
+        # Probe 2026-12-18: privacy panel subpages are only
+        # 画面ロック/位置情報/ファイル履歴/カメラ/Thunderbolt/
+        # デバイスセキュリティ; disable-microphone/sound-output
+        # have no UI row at all (hidden keys, native only).
+        "disable-microphone": _BOOL,
+        "disable-sound-output": _BOOL,
+        "disable-camera": _BOOL,
+        "remember-recent-files": _BOOL,
+        "remove-old-trash-files": _BOOL,
+        "remove-old-temp-files": _BOOL,
+        "report-technical-problems": _BOOL,
+        "send-software-usage-stats": _BOOL,
+    },
+    "org.gnome.desktop.calendar": {
+        "show-weekdate": _BOOL,
+    },
+    "org.gnome.desktop.datetime": {
+        "automatic-timezone": _BOOL,
+    },
+    "org.gnome.system.location": {
+        "enabled": _BOOL,
+    },
+    "org.gnome.desktop.media-handling": {
+        "automount": _BOOL,
+        "automount-open": _BOOL,
+        "autorun-never": _BOOL,
+    },
+    # Post-V families (set W): a11y subpanel rows are nested
+    # switch rows / subpage-only; pack-probeable bool only.
+    "org.gnome.desktop.a11y.interface": {
+        "show-status-shapes": _BOOL,
+        "high-contrast": _BOOL,
+    },
+    "org.gnome.desktop.a11y.magnifier": {
+        "show-cross-hairs": _BOOL,
+        "cross-hairs-clip": _BOOL,
+        "invert-lightness": _BOOL,
+        "lens-mode": _BOOL,
+        "scroll-at-edges": _BOOL,
+    },
+    "org.gnome.desktop.a11y.mouse": {
+        "dwell-click-enabled": _BOOL,
+        "secondary-click-enabled": _BOOL,
     },
 }
 NATIVE_IDLE_DELAY_MAX = 86_400
@@ -258,8 +346,143 @@ def parse_native_spec(spec: str) -> tuple[str, str, str]:
     return schema, key, value
 
 
+# Native settings-panel spec (probe 2026-12-17 night):
+# sidebar AdwActionRows cannot be pressed via AT-SPI
+# (do_action absent, select_child/grab_focus do not switch),
+# but re-invoking the CLI deep link / GAction launch-panel
+# switches panels deterministically.  Spec shape:
+#   settings-panel:<panel-id>
+# Panel ids are a closed allowlist (gnome-control-center
+# panel/subpanel ids observed in eval launches + probe);
+# anything else is rejected, so this can never become
+# arbitrary command execution.  Route must be labelled
+# native, never GUI success.
+SETTINGS_PANEL_ALLOWLIST = frozenset({
+    "about", "appearance", "applications", "background",
+    "bluetooth", "calendar", "children", "color", "datetime",
+    "display", "keyboard", "mouse", "multitasking", "network",
+    "notifications", "online-accounts", "power", "printers",
+    "privacy", "removable-media", "search", "sharing",
+    "sound", "system", "universal-access", "wellbeing",
+})
+_NATIVE_PANEL_RE = re.compile(r"^settings-panel:([a-z][a-z-]*)$")
+
+
+# Native app-setting spec (set AY): a bool gsettings key the
+# setup probe verified has NO preferences row (negative map:
+# lockdown/disable/no-summary keys).  The GUI route does not
+# exist, so the driver layer sets it natively, labelled
+# native, never GUI success.  Boundary: bool values only,
+# reverse-DNS schema + bare key, and sensitive system
+# schemas are rejected outright -- a pack cannot turn this
+# into arbitrary system configuration.  The model grammar
+# never contains native; only the rule layer emits this,
+# and only for a key named in the pack negative_rows.
+#   app-setting:<schema>:<key>=true|false
+# Set BV: a relocatable schema is addressed
+# <schema>:/<instance/path>/ (plain id fails in gsettings:
+# BU Epiphany.state).  Path segments are plain dconf path
+# components, trailing slash required, no dot segments.
+_NATIVE_APP_SETTING_RE = re.compile(
+    r"^app-setting:([a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)+"
+    r"(?::/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/)??)"
+    r":([a-z0-9-]+)=(true|false)$")
+# Set CG: narrow benign exceptions inside broad denied
+# families -- housekeeping donation reminder and Tracker
+# indexing keys are GUI-less (negative map) and setting
+# them is ordinary app configuration, unlike the rest of
+# settings-daemon / freedesktop system schemas.
+_APP_SETTING_ALLOW_PREFIXES = (
+    "org.gnome.settings-daemon.plugins.housekeeping",
+    "org.freedesktop.Tracker3",
+)
+_APP_SETTING_DENY_PREFIXES = (
+    "org.gnome.desktop.lockdown",
+    "org.gnome.desktop.remote-access",
+    "org.gnome.desktop.sharing",
+    "org.gnome.settings-daemon",
+    "org.gnome.system",
+    "org.freedesktop",
+)
+
+
+def app_setting_denied(base: str) -> bool:
+    """True when a native app-setting schema is denied
+    (sensitive system family, minus CG benign exceptions).
+    Setup probe uses the same predicate so pack
+    negative_rows never record an unclosable key."""
+    if any(base == a or base.startswith(a + ".")
+           for a in _APP_SETTING_ALLOW_PREFIXES):
+        return False
+    return any(base == d or base.startswith(d + ".")
+               for d in _APP_SETTING_DENY_PREFIXES)
+
+
+def parse_native_app_setting_spec(spec: str):
+    """app-setting spec -> (schema, key, value) or None.
+
+    Raises ActionError for an app-setting-shaped spec with a
+    denied schema."""
+    m = _NATIVE_APP_SETTING_RE.match(spec or "")
+    if not m:
+        if (spec or "").startswith("app-setting"):
+            raise ActionError(f"bad native app-setting spec {spec!r}")
+        return None
+    schema, key, value = m.groups()
+    base = schema.split(":", 1)[0]
+    if app_setting_denied(base):
+        raise ActionError(
+            f"native app-setting schema denied: {schema!r}")
+    return schema, key, value
+
+
+def parse_native_panel_spec(spec: str):
+    """settings-panel:<id> -> panel id, or None if not that shape.
+
+    Raises ActionError for a panel-shaped spec whose id is
+    outside SETTINGS_PANEL_ALLOWLIST.
+    """
+    m = _NATIVE_PANEL_RE.match(spec or "")
+    if not m:
+        if (spec or "").startswith("settings-panel"):
+            raise ActionError(f"bad native panel spec {spec!r}")
+        return None
+    panel = m.group(1)
+    if panel not in SETTINGS_PANEL_ALLOWLIST:
+        raise ActionError(
+            f"native panel not allowlisted: {panel!r}")
+    return panel
+
+
 _NATIVE_FILE_RE = re.compile(
     r"^file-(rename|trash|copy):([\w.\-]+)(?:=([\w.\-]+))?$")
+
+
+# Native GTK-action spec (set AS): setup probing records a
+# probe-verified app.preferences-family action (org.gtk.Actions
+# DescribeAll in isolation); runtime arrival may activate it
+# once instead of hunting the hamburger menu.  Boundary: only
+# parameterless preferences/settings/options actions, reverse-DNS
+# bus name + object path, no other action name can be named --
+# a pack cannot turn this into arbitrary D-Bus activation.
+#   gtk-action:app.preferences@org.gnome.Epiphany/org/gnome/Epiphany
+_NATIVE_GTK_ACTION_RE = re.compile(
+    r"^gtk-action:(app\.(?:preferences|settings|options))"
+    r"@([a-zA-Z][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+)+)"
+    r"(/[a-zA-Z0-9_/.-]+)$")
+
+
+def parse_native_gtk_action_spec(spec: str):
+    """gtk-action spec -> (action_id, bus_name, object_path) or None."""
+    m = _NATIVE_GTK_ACTION_RE.match(spec or "")
+    if not m:
+        if (spec or "").startswith("gtk-action"):
+            raise ActionError(f"bad native gtk-action spec {spec!r}")
+        return None
+    action_id, bus, path = m.groups()
+    if ".." in path or path.endswith("/"):
+        raise ActionError(f"bad native gtk-action path {path!r}")
+    return action_id, bus, path
 
 
 def parse_native_file_spec(spec: str):
@@ -426,6 +649,16 @@ def canonical_native_spec(spec: str) -> str:
     if file_spec:
         op, old, new = file_spec
         return f"file-{op}:{old}" + (f"={new}" if new else "")
+    app_setting = parse_native_app_setting_spec(spec)
+    if app_setting:
+        return (f"app-setting:{app_setting[0]}:"
+                f"{app_setting[1]}={app_setting[2]}")
+    panel = parse_native_panel_spec(spec)
+    if panel:
+        return f"settings-panel:{panel}"
+    gtk = parse_native_gtk_action_spec(spec)
+    if gtk:
+        return f"gtk-action:{gtk[0]}@{gtk[1]}{gtk[2]}"
     schema, key, value = parse_native_spec(spec)
     return f"gsettings:{schema}:{key}={value}"
 
@@ -440,6 +673,24 @@ def native_argv(spec: str, root: str = None) -> list[str]:
     """
     if parse_native_text_spec(spec):
         return []
+    app_setting = parse_native_app_setting_spec(spec)
+    if app_setting:
+        return ["gsettings", "set", app_setting[0],
+                app_setting[1], app_setting[2]]
+    panel = parse_native_panel_spec(spec)
+    if panel:
+        # CLI deep-link re-invoke (probe-verified switch);
+        # argv only, panel id allowlist-checked above.
+        return ["gnome-control-center", panel]
+    gtk = parse_native_gtk_action_spec(spec)
+    if gtk:
+        action_id, bus, path = gtk
+        # org.gtk.Actions.Activate(name, parameter[], platform_data{})
+        # via gdbus argv only; action name is the unprefixed part.
+        return ["gdbus", "call", "--session", "--dest", bus,
+                "--object-path", path, "--method",
+                "org.gtk.Actions.Activate",
+                action_id.split(".", 1)[1], "[]", "{}"]
     file_spec = parse_native_file_spec(spec)
     if file_spec:
         if not root:
@@ -465,7 +716,10 @@ class Action:
     rev: int
     target: Optional[str] = None
     arg: Optional[str] = None
-    amount: Optional[int] = None
+    # int for wait/scroll offsets; float only for rule-emitted
+    # absolute slider values (mouse speed 0.5, set EA/EB --
+    # the model grammar stays integer-only).
+    amount: Optional[float] = None
     absolute: bool = False
     target_fingerprint: Optional[NodeFingerprint] = None
 
@@ -481,7 +735,8 @@ class Action:
             body = f"chk {self.target} {self.arg}"
         elif self.verb == "scr":
             body = f"scr {self.target} " + (
-                f"={self.amount}" if self.absolute else f"{self.amount:+d}")
+                f"={self.amount:g}" if self.absolute
+                else f"{self.amount:+d}")
         elif self.verb == "win":
             body = f"win {self.target} {self.arg}"
         elif self.verb == "key":
@@ -508,6 +763,30 @@ def native_action(rev: int, schema: str, key: str,
     construct a native action outside NATIVE_ALLOWLIST.
     """
     spec = canonical_native_spec(f"gsettings:{schema}:{key}={value}")
+    return Action("native", rev, arg=spec)
+
+
+def native_app_setting_action(rev: int, schema: str, key: str,
+                              value: bool) -> Action:
+    """Rule-layer constructor for a negative-map native set
+    (bool only, denied schemas rejected at construction)."""
+    spec = canonical_native_spec(
+        f"app-setting:{schema}:{key}="
+        f"{'true' if value else 'false'}")
+    return Action("native", rev, arg=spec)
+
+
+def native_panel_action(rev: int, panel: str) -> Action:
+    """Rule-layer native Settings panel navigation (allowlisted)."""
+    spec = canonical_native_spec(f"settings-panel:{panel}")
+    return Action("native", rev, arg=spec)
+
+
+def native_gtk_action_action(rev: int, action_id: str,
+                             bus_name: str, object_path: str) -> Action:
+    """Rule-layer GTK preferences-action activation (allowlisted)."""
+    spec = canonical_native_spec(
+        f"gtk-action:{action_id}@{bus_name}{object_path}")
     return Action("native", rev, arg=spec)
 
 
@@ -552,7 +831,8 @@ _PATTERNS = [
     ("set", re.compile(rf"^set {_ID} {_STR}$")),
     ("sel", re.compile(rf"^sel {_ID} (?:{_STR}|([\w-]+))$")),
     ("chk", re.compile(rf"^chk {_ID} (on|off)$")),
-    ("scr", re.compile(rf"^scr {_ID} ([+-]\d+|=\d+)$")),
+    ("scr", re.compile(
+        rf"^scr {_ID} ([+-]\d+|=-?\d+(?:\.\d+)?)$")),
     ("win", re.compile(rf"^win {_ID} (focus|close)$")),
     ("key", re.compile(r"^key ([A-Za-z]+(?:\+[A-Za-z]+)*)$")),
     ("wait", re.compile(r"^wait (\d+)$")),
@@ -598,8 +878,12 @@ def parse(line: str, default_rev: Optional[int] = None) -> Action:
         if verb == "scr":
             raw = g[1]
             if raw.startswith("="):
-                return Action(verb, rev, target=g[0],
-                              amount=int(raw[1:]), absolute=True)
+                num = raw[1:]
+                return Action(
+                    verb, rev, target=g[0],
+                    amount=(float(num) if "." in num
+                            else int(num)),
+                    absolute=True)
             return Action(verb, rev, target=g[0], amount=int(raw))
         if verb == "win":
             return Action(verb, rev, target=g[0], arg=g[1])
@@ -657,7 +941,9 @@ def validate(action: Action, snapshot: Snapshot,
     if action.verb not in VERBS:
         raise ActionError(f"unknown verb {action.verb!r}")
     if action.rev != snapshot.rev:
-        if action.verb in ("wait", "key", "done", "fail") \
+        if (action.verb in ("wait", "key", "done", "fail")
+                or (action.verb == "native" and (action.arg or "")
+                    .startswith("gtk-action:"))) \
                 and action.target is None:
             # Targetless verbs carry no fingerprint to protect:
             # the model planned wait/key against the previous
@@ -704,7 +990,18 @@ def validate(action: Action, snapshot: Snapshot,
     if node.readonly and action.verb in ("set", "sel", "chk"):
         raise ActionError(f"node {node.id} is readonly")
 
-    if action.verb in ("act", "chk") and not node.pressable:
+    # Set BE GtkNotebook: page tabs report n_actions=0 /
+    # non-focusable yet are the only route to inactive-page
+    # interiors; live act presses them via grab_focus+Enter
+    # (focus-proven, never blind).  Set BP: sidebar page
+    # tabs (list/tree item, BO Typing Booster) are the same
+    # shape; live act selects them via select_child /
+    # proven-focus Enter.  Grammar still never offers
+    # noact nodes to the model -- rule-only route.
+    if action.verb in ("act", "chk") and not node.pressable \
+            and not (action.verb == "act"
+                     and node.role in ("page tab", "list item",
+                                       "tree item")):
         raise ActionError(
             f"node {node.id} has no AT-SPI actions and is not "
             "focusable (n_actions=0); it is a wrapper/dead "

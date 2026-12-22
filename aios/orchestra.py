@@ -23,7 +23,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from .agent import Model, RunResult, run_task
+from .agent import Model, RunResult, default_chat_template, run_task
 from .commit import gate_for_subgoal
 from .compositor import MockCompositor
 from .model import Snapshot
@@ -219,6 +219,7 @@ def run_orchestra(compositor: MockCompositor, task: str,
                      # snapshot so mid-task dialogs are covered too.
                      blocked_act_ids=gate_for_subgoal(
                          compositor.snapshot(), sub.gate, is_final=last),
+                     chat_template=default_chat_template(),
                      trajectory_callback=trajectory_callback)
         for k in ("decodes", "grammar_decodes", "optimistic_hits",
                   "fallbacks", "actions_applied", "prompt_chars",
@@ -236,4 +237,186 @@ def run_orchestra(compositor: MockCompositor, task: str,
     result.done = agg.done and (verify is None
                                 or verify(compositor.snapshot()))
     result.failed = agg.failed
+    return result
+
+
+# ------------------------------------ SwapSlot-friendly two-stage orchestra API
+
+def plan_gui_subgoals(
+    snapshot: Snapshot,
+    task: str,
+    planner: Model,
+    *,
+    use_planner_grammar: bool = True,
+    enforce_decomposition: bool = True,
+    max_retries: int = 1,
+) -> tuple[list[Subgoal], dict]:
+    """Stage 1 (Planner only): decompose ``task`` on ``snapshot`` into validated subgoals.
+
+    Decoupled from Stage 2 so a 16GB ``SwapSlot`` can run a large planner
+    (e.g. Qwen3.5-9B), release it cleanly, and load the 3B GUI operator before
+    executing ``execute_gui_subgoals``.
+    """
+    prompt = (
+        PLANNER_PROMPT.format(task=task, snapshot=to_lines(snapshot))
+        + '\nNote: "gate" lists button IDs FORBIDDEN to press during that subgoal '
+        "(e.g., gate commit buttons during form filling; NEVER gate a button that "
+        'the subgoal itself must press; final subgoal MUST have "gate": []).\n'
+    )
+    grammar = (
+        planner_grammar(snapshot)
+        if use_planner_grammar and enforce_decomposition else ""
+    )
+    calls = 0
+    retries = 0
+    errors: list[str] = []
+    plan: Optional[list[Subgoal]] = None
+
+    for attempt in range(max_retries + 1 if enforce_decomposition else 1):
+        calls += 1
+        try:
+            candidate = parse_plan(planner(prompt, grammar))
+            if enforce_decomposition:
+                validate_plan(candidate, snapshot)
+            plan = candidate
+            break
+        except Exception as exc:
+            errors.append(f"planner attempt {attempt + 1} rejected: {exc}")
+            if attempt < max_retries and enforce_decomposition:
+                retries += 1
+                prompt += (
+                    f"\nYour previous plan was rejected: {exc}\n"
+                    "Reply with a corrected JSON plan only.\n"
+                )
+
+    validated = plan is not None
+    if plan is None:
+        plan = [Subgoal(task)]
+    meta = {
+        "planner_calls": calls,
+        "planner_retries": retries,
+        "grammar_used": bool(grammar),
+        "validated": validated,
+        "fallback_used": not validated,
+        "errors": errors,
+    }
+    return plan, meta
+
+
+def subgoal_blocked_ids(
+    snapshot: Snapshot,
+    subgoal: Subgoal,
+    *,
+    is_final: bool,
+) -> frozenset:
+    """Compute effective blocked button IDs for a subgoal without self-deadlocking.
+
+    Combines runtime ``gate_for_subgoal()`` with a safety release for any
+    button whose label is explicitly requested in ``subgoal.task`` (so a
+    non-final commit subgoal such as "Click 'Add Expense'" is not blocked
+    by auto-gating or planner gate confusion).
+    """
+    blocked = set(gate_for_subgoal(snapshot, subgoal.gate, is_final=is_final))
+    task_cf = (subgoal.task or "").casefold()
+    for w in snapshot.windows:
+        for n in w.walk():
+            if n.id in blocked and n.label and n.label.casefold() in task_cf:
+                blocked.discard(n.id)
+    return frozenset(blocked)
+
+
+def execute_gui_subgoals(
+    compositor: MockCompositor,
+    subgoals: list[Subgoal],
+    operator: Model,
+    *,
+    verify: Optional[Callable[[Snapshot], bool]] = None,
+    max_steps_per_subgoal: int = 8,
+    operator_flags: Optional[dict] = None,
+    trajectory_callback: Optional[Callable[[dict], None]] = None,
+) -> OrchestraResult:
+    """Stage 2 (Operator only): execute pre-planned subgoals on ``compositor``.
+
+    Uses per-subgoal ``blocked_act_ids`` for commit gating and explicitly
+    disables single-shot ``commit_gate_until_progress`` / ``strong_commit_gate`` /
+    ``commit_family_gate`` so commit-only subgoals (e.g. "Click 'Add Expense'")
+    can press commit buttons immediately after earlier form-filling subgoals.
+    """
+    flags = dict(
+        batch=True,
+        optimistic=False,
+        append_only=True,
+        chat_template=default_chat_template(),
+        rule_layer=False,
+        packs=(),
+    )
+    if operator_flags:
+        flags.update(operator_flags)
+    # Multi-subgoal gating is owned by blocked_act_ids (subgoal_blocked_ids);
+    # single-shot progress-gated commit locks would block commit-only subgoals.
+    flags["commit_gate_until_progress"] = False
+    flags["strong_commit_gate"] = False
+    flags["commit_family_gate"] = False
+
+    result = OrchestraResult(subgoals=list(subgoals))
+    agg = RunResult()
+
+    for i, sub in enumerate(subgoals):
+        is_last = i == len(subgoals) - 1
+        op_task = sub.task
+        if op_task.startswith("DONE:"):
+            op_task = "Already done. Finish without acting."
+        elif op_task.startswith("FAIL:"):
+            op_task = ("Fail with this reason, do not act: "
+                       + op_task[len("FAIL:"):].strip())
+        cur_snap = (
+            compositor.refresh()
+            if hasattr(compositor, "refresh") else compositor.snapshot()
+        )
+        start_rev = cur_snap.rev
+        blocked = subgoal_blocked_ids(cur_snap, sub, is_final=is_last)
+        # Non-final, non-terminal subgoals must apply at least one action
+        # (rev advance) before `done` is accepted, preventing 3B from skipping
+        # a subgoal with a zero-action premature `done`.
+        if is_last:
+            sub_verify = verify
+        elif sub.task.startswith(("DONE:", "FAIL:")):
+            sub_verify = None
+        else:
+            sub_verify = lambda s, _r0=start_rev: s.rev > _r0
+        r = run_task(
+            compositor,
+            op_task,
+            operator,
+            max_steps=max_steps_per_subgoal,
+            verify=sub_verify,
+            blocked_act_ids=blocked,
+            trajectory_callback=trajectory_callback,
+            **flags,
+        )
+        for k in ("decodes", "grammar_decodes", "optimistic_hits",
+                  "fallbacks", "actions_applied", "prompt_chars",
+                  "new_chars", "compactions", "rule_steps", "native_steps"):
+            if hasattr(agg, k) and hasattr(r, k):
+                setattr(agg, k, getattr(agg, k) + getattr(r, k))
+        agg.batch_sizes += r.batch_sizes
+        agg.history += r.history
+        agg.errors += r.errors
+        agg.done, agg.failed = r.done, r.failed
+        if verify is not None and verify(compositor.snapshot()):
+            agg.done = True
+            agg.failed = False
+            break
+        if r.failed:
+            break
+
+    result.operator = agg
+    result.history = agg.history
+    result.errors += agg.errors
+    snap_end = (
+        compositor.refresh()
+        if hasattr(compositor, "refresh") else compositor.snapshot()
+    )
+    result.done = agg.done and (verify is None or verify(snap_end))
+    result.failed = agg.failed or (verify is not None and not result.done)
     return result

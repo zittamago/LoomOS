@@ -45,7 +45,8 @@ _GROUP_TAGS = {"form", "nav", "main", "section", "aside", "fieldset",
 _TEXT_INPUTS = {"text", "search", "email", "url", "tel", "number",
                 "date", "time", "password", ""}
 _DESTRUCTIVE = re.compile(
-    r"(delete|remove|destroy|erase|削除|消去|破棄)", re.IGNORECASE)
+    r"(delete|remove|destroy|erase|discard|move\s+to\s+trash|send\s+to\s+trash|"
+    r"move\s+to\s+rubbish|empty\s+trash|\btrash\b|削除|消去|破棄|ゴミ箱)", re.IGNORECASE)
 _VOID = {"input", "br", "hr", "img", "meta", "link", "source", "wbr"}
 _MAX_LABEL = 80
 

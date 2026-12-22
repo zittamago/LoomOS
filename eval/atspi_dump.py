@@ -152,6 +152,8 @@ def read_accessible(obj, depth=0, max_depth=40):
     except Exception:
         labelled_by = False
     return {"role": role, "name": _safe(obj.get_name, "") or "",
+            "accessible_id": (_safe(obj.get_accessible_id, "") or "")
+                if hasattr(obj, "get_accessible_id") else "",
             "labelled_by": labelled_by,
             "states": states, "value": value,
             "min_value": min_value, "max_value": max_value,

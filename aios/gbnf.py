@@ -63,7 +63,10 @@ def grammar_for(snapshot: Snapshot, allow_destructive: bool = False,
                 exclude_key: bool = False,
                 allowed_keys=None,
                 enter_requires_state: bool = False,
-                exclude_win_focus: bool = False) -> str:
+                exclude_win_focus: bool = False,
+                exclude_node_ids: frozenset = frozenset(),
+                allow_free_sel: bool = False,
+                think_line: bool = False) -> str:
     """GBNF for one action, or (batch=True) state actions + one barrier.
 
     include_rev=False drops the baked-in `` @<rev>`` literal: the
@@ -146,7 +149,8 @@ def grammar_for(snapshot: Snapshot, allow_destructive: bool = False,
                      or n.pressable)]
 
     actionable = [i for i in usable(lambda n: n.kind in ACTIONABLE)
-                  if i not in exclude_act_ids]
+                  if i not in exclude_act_ids
+                  and i not in exclude_node_ids]
     commit_alts: list[str] = []
     if commit_requires_state and commit_act_ids:
         plain = [i for i in actionable if i not in commit_act_ids]
@@ -165,8 +169,14 @@ def grammar_for(snapshot: Snapshot, allow_destructive: bool = False,
         rules.append("txt-id ::= " + _alts([_lit(i) for i in text_inputs]))
 
     sel_idx = 0
+    free_sel_ids: list[str] = []
     for node, eff in snapshot.walk_effective():
-        if node.kind == "sel" and eff and node.options and not node.readonly:
+        if node.kind == "sel" and eff and not node.readonly \
+                and node.id not in exclude_node_ids:
+            if not node.options:
+                if allow_free_sel:
+                    free_sel_ids.append(node.id)
+                continue
             # Dedupe (AT-SPI comboboxes repeat labels) and drop
             # options that cannot round-trip: lone surrogates from
             # a broken UTF-8 decode would crash the request encode
@@ -182,30 +192,63 @@ def grammar_for(snapshot: Snapshot, allow_destructive: bool = False,
             state_alts.append(f'"sel " {_lit(node.id)} " " {rule}' + rev)
             rules.append(f"{rule} ::= " + _alts(
                 [_lit(json.dumps(o, ensure_ascii=False)) for o in options]))
+    if free_sel_ids:
+        state_alts.append('"sel " sel-free-id " " string' + rev)
+        rules.append("sel-free-id ::= " + _alts(
+            [_lit(i) for i in free_sel_ids]))
 
     if affordance:
         # Only the transition that changes state decodes: chk X on
         # for currently-off boxes, chk X off for currently-on ones.
         for want, cur in (("on", False), ("off", True)):
-            ids = usable(lambda n, c=cur: n.kind == "chk"
-                         and (n.checked is c or n.checked is None))
+            ids = [i for i in usable(
+                lambda n, c=cur: n.kind == "chk"
+                and (n.checked is c or n.checked is None))
+                if i not in exclude_node_ids]
             if ids:
                 state_alts.append(
                     f'"chk " chk-{want}-id " {want}"' + rev)
                 rules.append(f"chk-{want}-id ::= "
                              + _alts([_lit(i) for i in ids]))
     else:
-        checks = usable(lambda n: n.kind == "chk")
+        checks = [i for i in usable(lambda n: n.kind == "chk")
+                  if i not in exclude_node_ids]
         if checks:
             state_alts.append('"chk " chk-id " " ("on" | "off")' + rev)
             rules.append("chk-id ::= " + _alts([_lit(i) for i in checks]))
 
-    scrollables = usable(lambda n: n.kind == "scr"
-                         and (not affordance or n.scroll_max > 0))
-    if scrollables:
+    scroll_ids: list[str] = []
+    pos_slider_ids: list[str] = []
+    signed_slider_ids: list[str] = []
+    for node, eff in snapshot.walk_effective():
+        if not eff or node.kind != "scr" or node.readonly \
+                or node.id in exclude_node_ids:
+            continue
+        if node.val_min is not None and node.val_max is not None:
+            if node.val_min < 0:
+                signed_slider_ids.append(node.id)
+            else:
+                pos_slider_ids.append(node.id)
+        elif not affordance or node.scroll_max > 0:
+            scroll_ids.append(node.id)
+    if scroll_ids:
         state_alts.append('"scr " scr-id " " scr-amount' + rev)
-        rules.append("scr-id ::= " + _alts([_lit(i) for i in scrollables]))
+        rules.append("scr-id ::= " + _alts([_lit(i) for i in scroll_ids]))
         rules.append(f'scr-amount ::= ("+" | "-" | "=") {_DIGITS}')
+    if pos_slider_ids:
+        state_alts.append('"scr " slider-pos-id " " slider-pos-amount' + rev)
+        rules.append("slider-pos-id ::= "
+                     + _alts([_lit(i) for i in pos_slider_ids]))
+        rules.append(
+            f'slider-pos-amount ::= "=" {_DIGITS} ("." [0-9] [0-9]?)?'
+        )
+    if signed_slider_ids:
+        state_alts.append('"scr " slider-sgn-id " " slider-sgn-amount' + rev)
+        rules.append("slider-sgn-id ::= "
+                     + _alts([_lit(i) for i in signed_slider_ids]))
+        rules.append(
+            f'slider-sgn-amount ::= "=" "-"? {_DIGITS} ("." [0-9] [0-9]?)?'
+        )
 
     if commit and batch and state_alts:
         commit_alts.append('"act " commit-id' + rev)
@@ -293,6 +336,10 @@ def grammar_for(snapshot: Snapshot, allow_destructive: bool = False,
         # empty root is a llama-server grammar parse error
         # (HTTP 400).  Fall back to the honest exit only.
         root = '"fail " string' + rev
+    if think_line:
+        rules.append('plan-line ::= "# " [^\\n]+ "\\n"')
+        rules.append("action-body ::= " + root)
+        return "root ::= plan-line? action-body\n" + "\n".join(rules) + "\n"
     return "root ::= " + root + "\n" + "\n".join(rules) + "\n"
 
 

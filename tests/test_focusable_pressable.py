@@ -505,7 +505,7 @@ class LivePressTests(unittest.TestCase):
         self.assertEqual(night.pressed, [])   # no do_action
         self.assertEqual(keys, ["Enter"])
 
-    def test_chk_focusable_grab_focus_plus_enter(self):
+    def test_chk_focusable_grab_focus_plus_space(self):
         row = FakeObj("row")
         tree = [raw("frame", "設定", states=SHOW + ["active"],
                     children=[
@@ -518,7 +518,9 @@ class LivePressTests(unittest.TestCase):
         self.assertFalse(node.checked)
         live.apply(Action("chk", snap.rev, target=node.id,
                           arg="on"))
-        self.assertEqual((row.grabbed, keys), (1, ["Enter"]))
+        # Set BR: chk toggles on Space (BQ focus+Enter never
+        # flipped a Gtk check row).
+        self.assertEqual((row.grabbed, keys), (1, ["Space"]))
 
     def test_component_grab_focus_fallback(self):
         for grab in (False, "raise"):

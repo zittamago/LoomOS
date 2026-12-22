@@ -42,8 +42,10 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Optional, Union
 
 from .actions import (Action, ActionError, native_action,
-                      native_file_action, native_text_action,
-                      validate)
+                      native_file_action, native_gtk_action_action,
+                      native_app_setting_action,
+                      native_panel_action,
+                      native_text_action, validate)
 from .commit import (classify_label, commit_family, core_label,
                      exact_label_key, normalize_label)
 from .model import Node, Snapshot
@@ -599,11 +601,11 @@ def _menu_toggles(view: _View, window_id: Optional[str] = None):
 
 
 def _open_menu_hit(rule, task, view, history, window_id, why,
-                   max_opens=1):
+                   max_opens=1, toggle=None):
     toggles = _menu_toggles(view, window_id)
     if not toggles:
         return None
-    toggle = toggles[0]
+    toggle = toggle or toggles[0]
     if toggle.checked:
         return None            # menu open, target still absent
     opens = sum(1 for h in history
@@ -1032,8 +1034,10 @@ def _editor_save_rule(task, view, history):
         "button is visible; open the main menu")
 
 
-def _menu_open_rule(task, view, history):
+def _menu_open_rule(task, view, history, dialog_pages=()):
     """Open the menu hiding 置換 / 新規フォルダー / (save-only) 保存."""
+    if _prefs_arrived(view, dialog_pages):
+        return None      # dialog interior owns it (set AU)
     wants = []
     if _intent(task, _REPLACE_RE):
         wants.append(("置換", ("置換", "検索と置換", "replace",
@@ -1073,7 +1077,12 @@ _SETTINGS_SIDEBAR = (
     "ディスプレイ", "display", "アクセシビリティ",
     "universal access", "accessibility", "システム", "system",
     "日付と時刻", "date & time", "サウンド", "sound",
-    "キーボード", "keyboard", "ユーザー", "users")
+    "キーボード", "keyboard", "ユーザー", "users",
+    # Probe 2026-12-18 sidebar spellings: privacy/mouse/
+    # multitasking window titles were not Settings proof.
+    "プライバシーとセキュリティ", "privacy",
+    "マウスとタッチパッド", "mouse & touchpad",
+    "マルチタスク", "multitasking", "通知", "notifications")
 
 
 def _settings_context(view: _View) -> bool:
@@ -1081,9 +1090,16 @@ def _settings_context(view: _View) -> bool:
     # (外観 / 電源 / アクセシビリティ…) once a deep link lands;
     # either is Settings proof.  Sidebar labels are the fallback
     # when the title is something else entirely.
-    if any(core_label(w.label) in ("設定", "settings")
-           or core_label(w.label) in _SETTINGS_SIDEBAR
-           for w in view.snapshot.windows):
+    wins = view.snapshot.windows
+    if any(core_label(w.label) in _SETTINGS_SIDEBAR
+           for w in wins):
+        return True
+    # Post-AB Ptyxis: an app preferences dialog is also titled
+    # 設定; with the main window beside it that is not GNOME
+    # Settings proof, and the wm audible-bell native misfired.
+    # Title-only proof requires the sole window.
+    if len(wins) == 1 and core_label(wins[0].label) in (
+            "設定", "settings"):
         return True
     labels = {core_label(n.label)
               for n in view.nodes(("btn", "lnk", "chk"))}
@@ -1145,9 +1161,7 @@ _SUBPAGE_ROUTES = (
      (("省電力", "省電力モード", "power saving", "energy saving"),
       ("電源", "power"))),
     (re.compile(r"text scaling|large text|大きなテキスト|"
-                r"テキストを大きく|文字を大きく|"
-                r"アクセシビリティ|accessibility|universal access",
-                re.I),
+                r"テキストを大きく|文字を大きく", re.I),
      ("大きなテキスト", "large text"),
      (("見る", "視覚", "seeing", "vision"),
       ("アクセシビリティ", "universal access", "accessibility"))),
@@ -1158,6 +1172,69 @@ _SUBPAGE_ROUTES = (
                 r"time format", re.I),
      ("24時制", "24時間", "24-hour", "時間形式", "time format"),
      (("日付と時刻", "date & time"), ("システム", "system"))),
+    # Accessibility subpages (toggle-flip probe 2026-12-18):
+    # subpage row press (Tab walk + Enter in live) enters the
+    # subpage; the wall was choosing the wrong subpage, not
+    # pressing it.  Target->subpage is pack-style knowledge.
+    (re.compile(r"screen keyboard|sticky keys|slow keys|"
+                r"bounce keys|toggle keys|スクリーンキーボード|"
+                r"スティッキーキー|スローキー|バウンスキー|"
+                r"トグルキー", re.I),
+     ("スクリーンキーボード", "screen keyboard",
+      "スティッキーキー", "sticky keys", "スローキー",
+      "slow keys", "バウンスキー", "bounce keys",
+      "トグルキー", "toggle keys"),
+     (("タイピング", "typing"),
+      ("アクセシビリティ", "universal access",
+       "accessibility"))),
+    # Value-control family (sets DM/DN seam, probe
+    # 2026-12-19): cursor-size radio page sits under
+    # 見る, mag-factor under 拡大 (not 見る -- the
+    # magnifier route below would misroute "magnifier
+    # zoom factor"), week-start combo under 日付と時刻.
+    (re.compile(r"cursor size|カーソルの大きさ", re.I),
+     ("カーソルの大きさ", "cursor size"),
+     (("見る", "視覚", "seeing", "vision"),
+      ("アクセシビリティ", "universal access",
+       "accessibility"))),
+    (re.compile(r"zoom factor|magnification factor|拡大率",
+                re.I),
+     ("拡大率", "magnification factor"),
+     (("拡大", "zoom"),
+      ("アクセシビリティ", "universal access",
+       "accessibility"))),
+    (re.compile(r"week start|first day of the week|"
+                r"週の始まり", re.I),
+     ("週の始まりの曜日", "first day of the week"),
+     (("日付と時刻", "date & time"),
+      ("システム", "system"))),
+    (re.compile(r"cross hairs|magnifier|text caret|"
+                r"status shapes|high contrast|十字線|拡大鏡|"
+                r"テキストカーソル|オン・オフの形状|"
+                r"ハイコントラスト", re.I),
+     ("十字線", "cross hairs", "拡大鏡", "magnifier",
+      "テキストカーソル", "text caret",
+      "オン・オフの形状", "status shapes",
+      "ハイコントラスト", "high contrast"),
+     (("見る", "視覚", "seeing", "vision"),
+      ("アクセシビリティ", "universal access",
+       "accessibility"))),
+    (re.compile(r"dwell click|secondary click|mouse keys|"
+                r"ドウェルクリック|セカンダリクリック|"
+                r"マウスキー", re.I),
+     ("ホバークリック", "ドウェルクリック", "dwell click",
+      "副クリック", "セカンダリクリック", "secondary click",
+      "マウスキー", "mouse keys"),
+     (("ポインターとクリック", "pointing & clicking",
+       "pointing and clicking"),
+      ("アクセシビリティ", "universal access",
+       "accessibility"))),
+    (re.compile(r"visual bell|audible bell|視覚ベル|警告音",
+                re.I),
+     ("視覚ベル", "visual bell", "警告音", "audible bell"),
+     (("聞く", "hearing"),
+      ("アクセシビリティ", "universal access",
+       "accessibility"))),
 )
 
 
@@ -1185,6 +1262,718 @@ def _subpage_nav_rule(task, view, history):
             if hit is not None:
                 return hit
     return None
+
+
+# --------------------------------- Settings panel navigation
+#
+# Probe 2026-12-17 night (eval/probe_settings_panel.py):
+# sidebar rows are n_actions=0; do_action/select_child/
+# grab_focus/generate_keyboard_event never switch panels.
+# Two routes DO switch, verified by SHOWING markers:
+#   GUI:    ctrl+f focuses the (unnamed) search entry,
+#           set_text_contents(panel label), Enter switches
+#           -- including subpanels with no sidebar Tab stop
+#           (calendar).
+#   native: CLI deep-link re-invoke / GAction launch-panel
+#           (settings-panel:<id> allowlisted spec).
+# Search-entry is the GUI route and goes first; the native
+# spec is the fallback when search was already tried and
+# the panel still has not switched.  Route labelling:
+# "settings-search-entry" = GUI, "settings-panel-native"
+# = native, never conflated.
+# (panel id, ja label, en label, task intent terms)
+_SETTINGS_PANELS = (
+    ("sound", "サウンド", "sound", ("sound", "サウンド")),
+    ("network", "ネットワーク", "network",
+     ("network", "wi-fi", "wifi", "ネットワーク")),
+    ("bluetooth", "Bluetooth", "bluetooth", ("bluetooth",)),
+    ("display", "ディスプレイ", "display",
+     ("display", "ディスプレイ")),
+    ("power", "電源", "power", ("power", "電源")),
+    ("appearance", "外観", "appearance",
+     ("appearance", "外観", "color scheme")),
+    ("multitasking", "マルチタスク", "multitasking",
+     ("multitasking", "マルチタスク")),
+    ("notifications", "通知", "notifications",
+     ("notifications", "通知")),
+    ("search", "検索", "search", ("search settings", "検索設定")),
+    ("background", "背景", "background",
+     ("background", "背景")),
+    ("applications", "アプリケーション", "applications",
+     ("applications", "アプリケーション")),
+    ("privacy", "プライバシーとセキュリティ", "privacy",
+     ("privacy", "プライバシー")),
+    ("online-accounts", "オンラインアカウント",
+     "online accounts", ("online accounts",)),
+    ("sharing", "共有", "sharing", ("sharing", "共有")),
+    ("mouse", "マウス", "mouse",
+     ("mouse", "touchpad", "マウス", "タッチパッド")),
+    ("keyboard", "キーボード", "keyboard",
+     ("keyboard", "キーボード")),
+    ("color", "カラー", "color", ("color", "カラー")),
+    ("printers", "プリンター", "printers",
+     ("printer", "printers", "プリンター")),
+    ("universal-access", "アクセシビリティ", "accessibility",
+     ("accessibility", "universal access", "アクセシビリティ")),
+    ("system", "システム", "system", ("system", "システム")),
+    ("datetime", "日付と時刻", "date & time",
+     ("date & time", "date and time", "datetime", "日付と時刻",
+      # Set DO/DP: week-start combo lives on the datetime
+      # panel; the subpage route pressed the システム
+      # sidebar row, which never switches panels.
+      "week start", "first day of the week", "週の始まり",
+      # Set DW: clock-format radio pair lives on datetime;
+      # without the term the subpage route pressed the
+      # システム sidebar row, which never switches panels.
+      "clock format", "時刻形式")),
+    ("calendar", "カレンダー", "calendar",
+     ("calendar", "カレンダー")),
+    ("about", "情報", "about", ("about", "情報")),
+    ("wellbeing", "ウェルビーイング", "wellbeing",
+     ("wellbeing", "well-being", "ウェルビーイング")),
+    ("removable-media", "リムーバブルメディア",
+     "removable media", ("removable media",)),
+    ("children", "子どもの安全", "parental controls",
+     ("parental", "children settings")),
+)
+
+# Set CQ sidebar fold: known Settings subpage -> host panel.
+# CO search-by-claim-label did not jump (subpage labels are
+# not search-indexed) and the sidebar walk cannot cross the
+# fold to システム.  Host identification is the missing
+# step: search / native deep-link to the HOST panel, where
+# the subpage entry row is visible for prefs-explore.
+# Only subpages whose host is unambiguous on current GNOME
+# Settings; unknown claim pages keep the CO search path.
+_SUBPAGE_HOST = {
+    "リモートデスクトップ": ("system", "システム", "system"),
+    "remote desktop": ("system", "システム", "system"),
+    "日付と時刻": ("system", "システム", "system"),
+    "date & time": ("system", "システム", "system"),
+    "地域と言語": ("system", "システム", "system"),
+    "region & language": ("system", "システム", "system"),
+    "画面ロック": ("privacy", "プライバシーとセキュリティ",
+                   "privacy"),
+    "screen lock": ("privacy", "プライバシーとセキュリティ",
+                    "privacy"),
+    "位置情報": ("privacy", "プライバシーとセキュリティ",
+                 "privacy"),
+    "location": ("privacy", "プライバシーとセキュリティ",
+                 "privacy"),
+    "ファイル履歴とゴミ箱": (
+        "privacy", "プライバシーとセキュリティ", "privacy"),
+    "file history & trash": (
+        "privacy", "プライバシーとセキュリティ", "privacy"),
+    "使用状況と履歴": ("privacy",
+                       "プライバシーとセキュリティ", "privacy"),
+    "usage & history": ("privacy",
+                        "プライバシーとセキュリティ", "privacy"),
+}
+
+
+def _panel_for_task(task):
+    """Unique (panel, ja, en) named by the task, or None.
+
+    Conservative: the task must name the panel AND carry a
+    settings context ("in the sound settings", サウンド設定),
+    so a bare target noun ("turn on night light") never
+    triggers panel navigation.  Longest intent term wins;
+    a tie across panels declines.
+    """
+    low = _norm(task)
+    if "settings" not in low and "設定" not in task:
+        return None
+    best = []
+    for panel, ja, en, terms in _SETTINGS_PANELS:
+        for term in terms:
+            if _label_in(term, task) or term in task:
+                best.append((len(term), panel, ja, en))
+    if not best:
+        return None
+    best.sort(reverse=True)
+    if len(best) > 1 and best[0][0] == best[1][0] \
+            and best[0][1] != best[1][1]:
+        return None            # ambiguous panels: model
+    _, panel, ja, en = best[0]
+    return panel, ja, en
+
+
+def _all_dialog_rows(dp):
+    """(key_words, labels) for summary rows + explored rows.
+
+    Set CW: explored_rows carry the dconf-diff-verified
+    schema/key identity behind a backend-qualified key
+    ("rdp enable"); for identification they are rows like
+    any other, only their labels were observed live."""
+    for kw, labels in getattr(dp, "rows", ()) or ():
+        yield kw, labels
+    for kw, labels, _schema, _key in \
+            getattr(dp, "explored_rows", ()) or ():
+        yield kw, labels
+
+
+def _panel_for_pack(task, dialog_pages=()):
+    """Settings panel named by the pack page claiming the task.
+
+    Set BX (BW seam): fresh Settings tasks name only the
+    key ("Turn on scroll at edges in the Settings
+    preferences."), never the panel, so _panel_for_task
+    declined and main-window arrival never reached the
+    target panel -- pack rows existed but were never
+    reached.  Setup exploration records which dialog page
+    a row lives on; when that page_label is a known
+    Settings panel (ja/en label or panel id) and the pack
+    row map uniquely claims the task key, the page is the
+    arrival target.  Ambiguous panels/keys decline.
+    """
+    claims = []
+    for dp in dialog_pages or ():
+        page = core_label(getattr(dp, "page_label", ""))
+        panel = next(
+            ((pid, ja, en) for pid, ja, en, _t
+             in _SETTINGS_PANELS
+             if page.casefold() in (core_label(ja).casefold(),
+                                    core_label(en).casefold(),
+                                    pid)),
+            None)
+        if panel is None:
+            continue
+        for kw, _labels in _all_dialog_rows(dp):
+            score = _row_key_match(task, kw)
+            if score is not None:
+                claims.append((score, panel))
+    if not claims:
+        return None
+    top = max(c[0] for c in claims)
+    panels = {c[1] for c in claims if c[0] == top}
+    return panels.pop() if len(panels) == 1 else None
+
+
+def _claim_page_for_pack(task, dialog_pages=()):
+    """Unique non-panel pack page claiming the task, or None.
+
+    Set CO (CM seam): the pack claims page
+    リモートデスクトップ, a subpage of システム below the
+    sidebar fold; _panel_for_pack declines (not a panel)
+    and the prefs-explore sidebar walk exhausts the ~5
+    visible panels without ever revealing システム.
+    The claim page label itself is a Settings search
+    query: search filters by panel name/keywords, so the
+    subpage label jumps to (or filters down to) its host
+    panel, where the entry row becomes visible for
+    prefs-explore rank 70.  Ambiguous claim pages decline.
+    """
+    panel_labels = {core_label(x).casefold()
+                    for _pid, ja, en, _t in _SETTINGS_PANELS
+                    for x in (_pid, ja, en)}
+    claims = []
+    for dp in dialog_pages or ():
+        page = core_label(getattr(dp, "page_label", ""))
+        if not page or page.casefold() in panel_labels \
+                or page.casefold() in ("general", "一般"):
+            continue
+        for kw, _labels in _all_dialog_rows(dp):
+            score = _row_key_match(task, kw)
+            if score is not None:
+                claims.append((score, page))
+    if not claims:
+        return None
+    top = max(c[0] for c in claims)
+    pages = {c[1] for c in claims if c[0] == top}
+    return pages.pop() if len(pages) == 1 else None
+
+
+def searched_entry_visible(view, claim, history):
+    return "key ctrl+f" not in history and bool(
+        _core_nodes(view, (claim,), kinds=("btn", "lnk")))
+
+
+def _inside_claim_subpage(view, claim):
+    """Already inside the claiming subpage (set CU).
+
+    CS live probe: entry row is btn リモートデスクトップ(E)
+    (n_actions=0, focusable/sensitive/showing/visible,
+    aid=remote_desktop_row) and prefs-explore pressed it at
+    step 0, landing INSIDE the subpage (grp claim label +
+    戻る row, entry gone).  searched_entry_visible then
+    read "entry not visible" and host-panel search burned
+    5 steps (ctrl+f/set/act/wait/native) navigating away
+    from the page already reached.  Back row + claim label
+    on a grp/win (not the entry btn itself, which has no
+    back row beside it on the host panel) is inside proof.
+    """
+    claim_cf = core_label(claim).casefold()
+    back = any(
+        view.pressable(n)
+        and core_label(n.label).casefold() in ("戻る", "back")
+        for n in view.nodes(("btn",)))
+    if not back:
+        return False
+    return any(
+        n.kind in ("grp", "win")
+        and core_label(n.label).casefold() == claim_cf
+        for n in view.snapshot.walk())
+
+
+_TARGET_PHRASE_RE = re.compile(
+    r"\b(?:turn|switch)\s+(?:on|off)\s+(.+?)\s+in\s+the\s+"
+    r".+?\s+settings\b"
+    r"|\b(?:enable|disable)\s+(.+?)\s+in\s+the\s+.+?\s+settings\b",
+    re.I)
+_SETTLE_WAIT_MS = 1200
+
+
+def _settings_target_phrase(task):
+    """Target noun phrase of a Settings toggle task, or None.
+
+    "Turn on sticky keys in the accessibility settings." ->
+    "sticky keys".  Conservative: only the explicit
+    turn/enable ... in the <panel> settings shape.
+    """
+    m = _TARGET_PHRASE_RE.search(task or "")
+    if not m:
+        return None
+    phrase = (m.group(1) or m.group(2) or "").strip(" .")
+    if not phrase or len(phrase) > 60:
+        return None
+    return phrase
+
+
+# Japanese target-label search vocabulary (set T lesson):
+# the target phrase parsed from an English task ("sticky
+# keys") does not match GNOME Settings search on a ja UI,
+# so the search query must be the Japanese row label.
+# Two layers, both conservative:
+#   phrase table: known Settings row names, exact match;
+#   word table: compositional translation, only when every
+#     content word is known (one unknown word -> decline,
+#     caller falls back to the English phrase).
+# Queries are search substrings, deliberately short: GNOME
+# search indexes row titles, and a short core term jumps
+# even when the full row label carries qualifiers.
+_JA_TARGET_PHRASES = {
+    "sticky keys": "スティッキーキー",
+    "slow keys": "スローキー",
+    "mouse keys": "マウスキー",
+    "toggle keys": "トグルキー",
+    "bounce keys": "バウンスキー",
+    "high contrast": "ハイコントラスト",
+    "screen reader": "スクリーンリーダー",
+    "screen magnifier": "拡大鏡",
+    "visual bell": "視覚ベル",
+    "audible bell": "警告音",
+    "night light": "夜間モード",
+    "dark style": "ダーク",
+    "light style": "ライト",
+    "screen blank": "画面のブランク",
+    "automatic screen brightness": "画面の明るさ",
+    "screen brightness": "画面の明るさ",
+    "ambient light": "周囲光",
+    "battery percentage": "バッテリー",
+    "show battery percentage": "バッテリー",
+    "notification banners": "通知バナー",
+    "lock screen notifications": "ロック画面",
+    "remember app usage": "アプリの使用状況",
+    "app usage": "アプリの使用状況",
+    "software usage stats": "ソフトウェアの使用状況",
+    "usage stats": "使用状況",
+    "recent files": "最近使用したファイル",
+    "file history": "ファイルの履歴",
+    "hide identity": "個人情報",
+    "location services": "位置情報",
+    "automatic timezone": "タイムゾーン",
+    "two finger scrolling": "2本指スクロール",
+    "two-finger scrolling": "2本指スクロール",
+    "edge scrolling": "エッジスクロール",
+    "natural scroll": "ナチュラルスクロール",
+    "natural scrolling": "ナチュラルスクロール",
+    "tap to click": "タップでクリック",
+    "tap and drag": "タップしてドラッグ",
+    "disable while typing": "入力中",
+    "middle click emulation": "中クリック",
+    "left handed": "左利き",
+    "hot corners": "ホットコーナー",
+    # Probe 2026-12-18 (multitasking panel): the edge-tiling
+    # row is ウィンドウの大きさを変更(W) under スクリーンエッジ,
+    # visible chk from entry; タイル表示 matched nothing, so
+    # set Z reveal walked past a visible target.
+    "edge tiling": "ウィンドウの大きさを変更",
+    "dynamic workspaces": "動的ワークスペース",
+    "center new windows": "中央",
+    "primary paste": "プライマリペースト",
+    "locate pointer": "ポインターの位置",
+    "clock seconds": "秒",
+    "show seconds": "秒",
+    "show date": "日付",
+    "show weekday": "曜日",
+    "week date": "週番号",
+    "event sounds": "イベントサウンド",
+    "input feedback sounds": "入力フィードバック",
+    "volume above 100 percent": "音量",
+    "external search": "外部検索",
+    "disable external": "外部",
+    "status shapes": "オン・オフの形状",
+    "show status shapes": "オン・オフの形状",
+    "screen keyboard": "スクリーンキーボード",
+    "cross hairs": "十字線",
+    "show cross hairs": "十字線",
+    "dwell click": "ホバークリック",
+    "secondary click": "副クリック",
+    "cursor blink": "カーソル",
+    "text caret": "テキストカーソル",
+    "always show text caret": "テキストカーソル",
+    "auto maximize": "自動最大化",
+    "raise on click": "クリック",
+}
+_JA_TARGET_WORDS = {
+    "accessibility": "アクセシビリティ", "ambient": "周囲光",
+    "animations": "アニメーション", "animation": "アニメーション",
+    "app": "アプリ", "apps": "アプリ", "automatic": "自動",
+    "banner": "バナー", "banners": "バナー",
+    "battery": "バッテリー", "bell": "ベル",
+    "brightness": "明るさ", "calendar": "カレンダー",
+    "click": "クリック", "clock": "時計",
+    "contrast": "コントラスト", "cursor": "カーソル",
+    "date": "日付", "display": "ディスプレイ",
+    "drag": "ドラッグ", "edge": "エッジ",
+    "external": "外部", "file": "ファイル", "files": "ファイル",
+    "finger": "指", "history": "履歴", "identity": "個人情報",
+    "keyboard": "キーボード", "key": "キー", "keys": "キー",
+    "light": "ライト", "location": "位置情報",
+    "lock": "ロック", "magnifier": "拡大鏡",
+    "mouse": "マウス", "natural": "ナチュラル",
+    "night": "夜間", "notification": "通知",
+    "notifications": "通知", "percentage": "割合",
+    "pointer": "ポインター", "power": "電源",
+    "primary": "プライマリ", "privacy": "プライバシー",
+    "reader": "リーダー", "recent": "最近",
+    "remember": "記憶", "screen": "画面",
+    "scroll": "スクロール", "scrolling": "スクロール",
+    "search": "検索", "seconds": "秒", "sound": "サウンド",
+    "sounds": "サウンド", "tap": "タップ",
+    "time": "時刻", "timezone": "タイムゾーン",
+    "touchpad": "タッチパッド", "trash": "ゴミ箱",
+    "two": "2", "usage": "使用状況", "volume": "音量",
+    "weekday": "曜日", "window": "ウィンドウ",
+    "windows": "ウィンドウ", "workspace": "ワークスペース", "status": "状態",
+    "shape": "形状", "shapes": "形状", "caret": "カーソル",
+    "blink": "点滅", "dwell": "ドウェル",
+    "workspaces": "ワークスペース",
+}
+_JA_STOPWORDS = {"the", "a", "an", "of", "on", "in", "for",
+                 "show", "hide", "enable", "disable"}
+
+
+def _ja_target_query(phrase):
+    """English target phrase -> Japanese Settings search query.
+
+    Exact phrase table first; otherwise compositional word
+    translation when every content word is known.  Returns
+    None when any content word is unknown, so the caller
+    keeps the English phrase rather than searching a
+    half-translated guess.
+    """
+    if not phrase:
+        return None
+    norm = " ".join(_norm(phrase).replace("-", " ").split())
+    hit = _JA_TARGET_PHRASES.get(norm) \
+        or _JA_TARGET_PHRASES.get(_norm(phrase))
+    if hit:
+        return hit
+    words = [w for w in norm.split() if w not in _JA_STOPWORDS]
+    if not words or any(w not in _JA_TARGET_WORDS for w in words):
+        return None
+    return "".join(_JA_TARGET_WORDS[w] for w in words)
+
+
+def _target_visible(view, phrase):
+    """True if a node label plausibly is the target control.
+
+    English word containment (en UI) or the Japanese search
+    vocabulary term as a label substring (ja UI, set T: the
+    English phrase never matches the arrived ja row, so the
+    rule kept searching after arrival).
+    """
+    ja = _ja_target_query(phrase)
+    words = [w for w in re.split(r"[^0-9a-z]+", _norm(phrase))
+             if len(w) > 2]
+    if not words and not ja:
+        return False
+    for n in view.nodes(("btn", "chk", "sel", "lnk")):
+        lab = _norm(core_label(n.label))
+        if not lab:
+            continue
+        if ja and ja in n.label:
+            return True
+        if words and all(w in lab for w in words):
+            return True
+    return False
+
+
+def _settings_panel_rule(task, view, history, dialog_pages=()):
+    """Navigate to the task target inside Settings.
+
+    Target-label search jump (set S lesson): searching the
+    panel label lands on the panel top, where the target
+    toggle is still unreached (subpanel rows).  GNOME
+    Settings search indexes subpanel rows, so when the task
+    names a target phrase and it is not visible, search the
+    target phrase itself; Enter jumps to its subpanel.
+    Panel-label search remains the fallback shape when no
+    target phrase parses.
+
+    Switch settle detection: after Enter / the native
+    deep-link, the snapshot may still show the old panel
+    for a step.  Emit one settle wait (marker amount)
+    before declaring the switch failed / declining, so the
+    next decision reads a settled tree instead of firing
+    the native fallback (or the model) on a stale panel.
+
+    State machine: key ctrl+f -> set search entry -> key
+    Enter -> wait settle -> native fallback once -> wait
+    settle -> decline (no loop).
+    """
+    if not _settings_context(view) or _NEGATION.search(task):
+        return None
+    # Set CA: pack claim wins over a panel term that is
+    # merely part of the target phrase (BZ titlebar-uses-
+    # system-font: "system" routed to the system panel,
+    # never 外観 where the pack row lives).
+    found = _panel_for_pack(task, dialog_pages) \
+        or _panel_for_task(task)
+    # Set CO: no panel, but the pack claims a subpage
+    # (リモートデスクトップ under システム, below the
+    # sidebar fold in CM).  Search the claim page label
+    # itself; panel=None marks no native deep-link exists
+    # for a subpage, so failure declines to explore.
+    _subpage_search = False
+    _host_mapped = False
+    if found is None:
+        # Only GNOME Settings itself: app prefs dialogs
+        # (Ptyxis プロファイル, Chewing) also claim non-panel
+        # pages and are titled 設定, but have no Settings
+        # search.  Task must name Settings and the snapshot
+        # must show sidebar panels (or search already open).
+        _sidebar_seen = len(
+            {core_label(n.label)
+             for n in view.nodes(("btn", "lnk"))}
+            & set(_SETTINGS_SIDEBAR))
+        if not re.search(r"in the Settings\b|Settings "
+                         r"preferences|GNOME Settings", task) \
+                or (_sidebar_seen < 2
+                    and "key ctrl+f" not in history):
+            return None
+        _claim = _claim_page_for_pack(task, dialog_pages)
+        if _claim is None:
+            return None
+        if _inside_claim_subpage(view, _claim):
+            return None    # CU: already inside; interior owns
+        _host = _SUBPAGE_HOST.get(
+            core_label(_claim).casefold())
+        if _host is not None:
+            # Set CQ: host panel identification crosses the
+            # sidebar fold (search host label, native
+            # deep-link fallback); entry row then belongs
+            # to prefs-explore rank 70.
+            if not searched_entry_visible(view, _claim, history):
+                found = _host
+                _host_mapped = True
+            else:
+                return None
+        else:
+            found = (None, _claim, _claim)
+            _subpage_search = True
+    panel, ja, en = found
+    titles = {core_label(w.label)
+              for w in view.snapshot.windows}
+    # Set BX index-on-battery: a checked chk carrying the
+    # panel word (検索 toggle in the header) read as "on
+    # the search panel" and arrival stopped after ctrl+f.
+    # Only a sidebar btn/lnk row proves the current panel.
+    on_panel = core_label(ja) in titles \
+        or core_label(en) in titles \
+        or any(n.checked is True
+               for n in _core_nodes(view, (ja, en),
+                                    kinds=("btn", "lnk")))
+    phrase = _settings_target_phrase(task)
+    # Set T: the English phrase does not jump on a ja UI;
+    # search the Japanese row-label vocabulary term when
+    # one is known, English phrase only as fallback.
+    ja_query = (_ja_target_query(phrase) or phrase) \
+        if phrase else None
+    searched = "key ctrl+f" in history
+    def _was_set(q):
+        return bool(q) and any(
+            h.startswith("set ") and f'"{q}"' in h
+            for h in history)
+    # A visible search-result row label contains the query,
+    # which _target_visible reads as "target arrived" and
+    # would flip the query back to the panel label before
+    # the result is selected (set U bouncekeys raw-absent).
+    # A pending query confirmation therefore pins the query.
+    if _subpage_search:
+        # Query is the claim page label, never the target
+        # phrase (row labels are not search-indexed, W).
+        use_target, query = False, ja
+        # Entry row already visible (host panel reached):
+        # prefs-explore rank 70 owns pressing it.  After
+        # ctrl+f the same label is a search result row,
+        # which _confirm_search must select instead.
+        if not searched and _core_nodes(
+                view, (ja,), kinds=("btn", "lnk")):
+            return None
+    elif _host_mapped:
+        # Search the host label, never the target phrase:
+        # row labels are not indexed and the entry row is
+        # reached from the host panel interior.
+        use_target, query = False, ja
+    elif _was_set(ja_query):
+        use_target, query = True, ja_query
+    elif _was_set(ja) and not phrase:
+        use_target, query = False, ja
+    else:
+        use_target = bool(phrase) and not _target_visible(
+            view, phrase)
+        query = ja_query if use_target else ja
+    if on_panel and not use_target and not _was_set(query):
+        return None
+    rule = ("settings-target-search" if use_target
+            else "settings-search-entry")
+    rev = view.snapshot.rev
+    query_set = _was_set(query)
+    # Result-row selection counts as confirmation, like
+    # Enter: an act after the search opened (ids churn, so
+    # position in history is the guard, not the target id).
+    _after_search = history[history.index("key ctrl+f") + 1:] \
+        if searched else []
+    result_acted = any(
+        h.startswith("act ") for h in _after_search)
+    entered = result_acted or (
+        query_set and "key Enter" in history)
+    settled = f"wait {_SETTLE_WAIT_MS}" in history
+    native_done = any(
+        h.startswith("native settings-panel:") for h in history)
+    if native_done:
+        if not settled:
+            return _hit("settings-switch-settle",
+                        [Action("wait", rev,
+                                amount=_SETTLE_WAIT_MS)],
+                        "native panel switch issued; wait for "
+                        "the panel to settle before deciding",
+                        task, view)
+        return None
+    if entered and on_panel and phrase \
+            and _target_visible(view, phrase):
+        return None    # arrived: toggle rule/model owns it
+    if entered and on_panel and not phrase:
+        # Set BX: panel-label search landed on the panel;
+        # the interior (dialog-row / explore) owns the row,
+        # not a redundant native deep-link to the same panel.
+        return None
+    if entered:
+        if not settled:
+            return _hit("settings-switch-settle",
+                        [Action("wait", rev,
+                                amount=_SETTLE_WAIT_MS)],
+                        f"search for {query} confirmed; wait "
+                        "for the switch to settle before "
+                        "declaring it failed",
+                        task, view)
+        if panel is None:
+            # Subpage search settled without arrival:
+            # no native deep-link for a subpage; decline
+            # to the sidebar walk / explore.
+            return None
+        # Settled and still not there: native deep-link once.
+        action = native_panel_action(rev, panel)
+        return _hit("settings-panel-native", [action],
+                    f"search-entry did not switch to {ja}; "
+                    f"native settings-panel:{panel} deep link",
+                    task, view)
+    def _result_row():
+        """Unique search-result row for the query, or None.
+
+        GNOME Settings search lists matching rows (btn/lnk,
+        focusable list items) under the entry; Enter alone
+        did not jump to subpanel rows (set U).  Select the
+        row whose label carries the query instead.  Sidebar
+        panel rows are excluded (they are not results), an
+        exact core-label match outranks substring matches,
+        and ambiguity declines to the Enter fallback.
+        """
+        panel_labels = {core_label(x) for _p, _ja, _en, _t
+                        in _SETTINGS_PANELS
+                        for x in (_ja, _en)}
+        cands = [n for n in view.nodes(("btn", "lnk"))
+                 if view.pressable(n) and not n.destructive
+                 and query in n.label
+                 and core_label(n.label) not in panel_labels]
+        exact = [n for n in cands
+                 if core_label(n.label) == core_label(query)]
+        pool = exact or cands
+        return pool[0] if len(pool) == 1 else None
+
+    def _confirm_search():
+        # Probe (set W): GNOME Settings search only filters
+        # the sidebar by panel name/keywords; subpanel row
+        # labels are not indexed, so no result rows exist.
+        # Enter with no match does nothing, and a keyword
+        # match on another panel (状態 -> 電源 description)
+        # mis-navigates.  Confirm only when the target panel
+        # row survived filtering; otherwise native fallback.
+        row = _result_row()
+        if row is not None:
+            return _hit(
+                "settings-search-result",
+                [Action("act", rev, target=row.id)],
+                f"select Settings search result {row.label} "
+                f"for {query}", task, view)
+        if panel is None:
+            # Subpage-label search: Enter activates the
+            # first filtered match (host panel), exposing
+            # the entry row for prefs-explore.
+            return _hit(rule, [Action("key", rev, arg="Enter")],
+                        f"confirm Settings search for {query}",
+                        task, view)
+        panel_rows = {core_label(n.label)
+                      for n in view.nodes(("btn", "lnk"))}
+        if core_label(ja) in panel_rows or \
+                core_label(en) in panel_rows:
+            return _hit(rule, [Action("key", rev, arg="Enter")],
+                        f"confirm Settings search for {query}",
+                        task, view)
+        action = native_panel_action(rev, panel)
+        return _hit("settings-panel-native", [action],
+                    f"search for {query} left no {ja} panel "
+                    "row (row labels are not indexed); native "
+                    f"settings-panel:{panel} deep link",
+                    task, view)
+    if searched and query_set:
+        return _confirm_search()
+    if searched:
+        cands = [n for n in view.nodes(("txt",))
+                 if view.usable(n)
+                 and core_label(n.label) in ("", "検索", "search")]
+        if len(cands) != 1:
+            if panel is None:
+                return None
+            action = native_panel_action(rev, panel)
+            return _hit("settings-panel-native", [action],
+                        f"no unique Settings search entry; "
+                        f"native settings-panel:{panel}",
+                        task, view)
+        node = cands[0]
+        if _norm(node.value) == _norm(query):
+            return _confirm_search()
+        return _hit(rule,
+                    [Action("set", rev, target=node.id,
+                            arg=query)],
+                    f"type {query} into Settings search entry",
+                    task, view)
+    return _hit(rule, [Action("key", rev, arg="ctrl+f")],
+                f"open Settings search to reach {query} "
+                "(sidebar rows are not AT-SPI pressable)",
+                task, view)
 
 
 def _pressed_in_history(node, history) -> bool:
@@ -1239,19 +2028,58 @@ _TOGGLE_ON_RE = re.compile(
 
 def _generic_settings_toggle(task, view, history, pack_settings=()):
     low = task.casefold()
-    # Pack settings (setup-probed) after built-ins, longest
-    # intent term first so specific mappings win.
-    ordered = list(DEFAULT_NATIVE_SETTINGS) + sorted(
-        pack_settings,
-        key=lambda st: -max(
-            (len(t) for t in st.intent_terms
-             if t.casefold() in low), default=0))
+    # Schema-context disambiguation (set V): pack intent
+    # "lock screen" (break-reminders.eyesight) misfired on a
+    # notifications task.  Rank every candidate (built-in +
+    # pack) by schema context named in the task, then by
+    # longest matched intent term; skip a bare-key match when
+    # the task names a different schema/panel context.
+    _CTX = {"notifications": ("notification", "通知"),
+            "sound": ("sound", "サウンド"),
+            "mouse": ("mouse", "マウス"),
+            "touchpad": ("touchpad", "タッチパッド"),
+            "keyboard": ("keyboard", "キーボード"),
+            "eyesight": ("eye", "eyesight", "休憩", "目"),
+            "movement": ("movement", "move", "運動"),
+            "screensaver": ("screensaver", "screen saver",
+                            "スクリーンセーバー"),
+            "privacy": ("privacy", "プライバシー"),
+            "power": ("power", "電源"),
+            "interface": ("appearance", "interface", "外観")}
+    def _ctx_words(schema):
+        tail = schema.rsplit(".", 1)[-1]
+        return _CTX.get(tail, (tail,))
+    def _rank(st):
+        match = max((len(t) for t in st.intent_terms
+                     if t.casefold() in low), default=0)
+        ctx = any(w in low for w in _ctx_words(st.schema))
+        return (ctx, match)
+    named_ctx = {tail for tail, words in _CTX.items()
+                 if any(w in low for w in words)}
+    ordered = sorted(
+        list(DEFAULT_NATIVE_SETTINGS) + list(pack_settings),
+        key=_rank, reverse=True)
     for setting in ordered:
-        if not any(term.casefold() in low
-                   for term in setting.intent_terms):
+        matched = [t for t in setting.intent_terms
+                   if t.casefold() in low]
+        if not matched:
             continue
+        tail = setting.schema.rsplit(".", 1)[-1]
+        bare = setting.key.replace("-", " ")
+        if (max(matched, key=len).casefold() == bare
+                and named_ctx and tail not in named_ctx):
+            continue  # bare key, task names another context
         off = bool(_TOGGLE_OFF_RE.search(task))
         on = bool(_TOGGLE_ON_RE.search(task))
+        # Explicit "turn/switch on|off" wins over polarity
+        # words inside the key name itself: "turn on
+        # microphone disable" (set Z) matched both on and
+        # disable->off and declined forever.
+        explicit = re.search(
+            r"\b(?:turn|switch)\s+(on|off)\b", task, re.I)
+        if explicit:
+            on = explicit.group(1).casefold() == "on"
+            off = not on
         if off == on:
             return None        # no polarity / both: model
         want = on
@@ -1319,6 +2147,219 @@ def _generic_settings_toggle(task, view, history, pack_settings=()):
     return None
 
 
+
+def _reveal_walk_state(task, view, history):
+    """Settings toggle reveal state, or None.
+
+    Set Y lesson: reveal fired, then menu-open flipped a
+    wrong chk after the bounded Tab walk, and in other tasks
+    menu/model steps took over before reveal was eligible.
+    This state lets menu-family rules stand down while a
+    reveal walk is in progress or just finished with the
+    target still absent, and lets the flip rule identify
+    the target by focus after the walk.
+    """
+    if not _settings_context(view):
+        return None
+    phrase = _settings_target_phrase(task)
+    if not phrase:
+        return None
+    off = bool(_TOGGLE_OFF_RE.search(task))
+    on = bool(_TOGGLE_ON_RE.search(task))
+    if off == on:
+        return None
+    ja = _ja_target_query(phrase)
+    words = [w for w in re.split(r"[^0-9a-z]+", _norm(phrase))
+             if len(w) > 2]
+    def matches(n):
+        lab = _norm(core_label(n.label))
+        return bool((ja and ja in n.label) or
+                    (words and all(w in lab for w in words)))
+    chks = [n for n in view.nodes(("chk",)) if view.usable(n)]
+    tabs = sum(1 for h in history if h == "key Tab")
+    arrived = any(h.startswith(("act ", "chk ", "native ",
+                                 "key Enter", "key ctrl+f",
+                                 "set ", "wait "))
+                  for h in history)
+    return {"phrase": phrase, "ja": ja, "words": words,
+            "want": on, "chks": chks, "tabs": tabs,
+            "arrived": arrived,
+            "target_present": any(matches(n) for n in chks),
+            "matches": matches}
+
+
+def _reveal_owns(task, view, history):
+    """True while reveal/flip, not menu exploration, owns."""
+    st = _reveal_walk_state(task, view, history)
+    if st is None or st["target_present"]:
+        return False
+    if st["tabs"] >= 3:
+        return True        # walk in progress / just finished
+    return bool(st["arrived"] and (st["chks"] or any(
+        n.role == "scroll bar" for n in view.nodes(("scr",)))))
+
+
+def _visible_toggle_flip_rule(task, view, history):
+    """Flip a visible Settings switch the task names.
+
+    Toggle-flip probe 2026-12-18 (dynabook): the inner switch
+    (n_actions=1, action "toggle") flips via do_action, and
+    Tab walk + Enter flips too; grab_focus is refused on
+    switch/row/subpage button alike and Space does not flip.
+    Live resolution already ranks the inner switch above the
+    dead outer twin (-n_actions), so emitting chk on the
+    unique visible target switch is the whole execution
+    layer.  Sets S-W never emitted it: panel arrival worked,
+    then menu-open/shortcut rules burned the budget.
+    Conservative: explicit turn/enable phrase, unique chk
+    whose label matches the ja vocab term or every English
+    content word, polarity unambiguous.
+    """
+    if not _settings_context(view):
+        return None
+    phrase = _settings_target_phrase(task)
+    if not phrase:
+        return None
+    off = bool(_TOGGLE_OFF_RE.search(task))
+    on = bool(_TOGGLE_ON_RE.search(task))
+    if off == on:
+        return None
+    want = on
+    ja = _ja_target_query(phrase)
+    words = [w for w in re.split(r"[^0-9a-z]+", _norm(phrase))
+             if len(w) > 2]
+    cands = []
+    for n in view.nodes(("chk",)):
+        if not view.usable(n) or n.destructive:
+            continue
+        lab = _norm(core_label(n.label))
+        if (ja and ja in n.label) or \
+                (words and all(w in lab for w in words)):
+            cands.append(n)
+    tabs = sum(1 for h in history if h == "key Tab")
+    if len(cands) > 1:
+        focused = [n for n in cands if n.focused]
+        if len(focused) == 1:
+            cands = focused
+    if not cands and tabs >= 2:
+        # Post-walk identification: focus landed on the
+        # target row but its label only partially matches
+        # the vocab term (qualifiers / subtitle split).
+        # A unique focused chk sharing a ja substring or
+        # at least half the English words is the target;
+        # an unfocused partial match never fires.
+        partial = []
+        for n in view.nodes(("chk",)):
+            if not view.usable(n) or n.destructive \
+                    or not n.focused:
+                continue
+            lab = _norm(core_label(n.label))
+            ja_hit = bool(ja and len(ja) >= 2 and any(
+                ja[i:i+2] in n.label
+                for i in range(len(ja) - 1)))
+            word_hits = sum(1 for w in words if w in lab)
+            if ja_hit or (words and word_hits * 2 >= len(words)):
+                partial.append(n)
+        if len(partial) == 1:
+            cands = partial
+    if len(cands) > 1:
+        # Same-name chk twins (AD/AF Text Editor: menu check
+        # item + prefs check box, same label and state, bound
+        # to one setting): flipping either flips the backend,
+        # so pick deterministically instead of declining into
+        # a live-resolution ambiguity refusal.  Differing
+        # states are genuinely ambiguous: decline.
+        if len({(core_label(c.label).casefold(), c.checked)
+                for c in cands}) != 1:
+            return None
+        cands.sort(key=lambda c: (
+            core_label(view.window[c.id].label).casefold()
+            not in _PREFS_TITLES,
+            not view.window[c.id].focused, c.id))
+    if not cands:
+        return None
+    node = cands[0]
+    if node.checked is want:
+        return _done(task, view, "settings-toggle-flip",
+                     f"{node.label} already "
+                     f"{'on' if want else 'off'}")
+    if f"chk {node.id} {'on' if want else 'off'}" in history:
+        return None        # already flipped once; no loop
+    return _hit("settings-toggle-flip",
+                [Action("chk", view.snapshot.rev,
+                        target=node.id,
+                        arg="on" if want else "off")],
+                f"visible switch {node.label} flips via "
+                "inner-switch do_action", task, view)
+
+
+def _settings_scroll_reveal_rule(task, view, history):
+    """Reveal a below-fold Settings toggle (set X wall).
+
+    Probe 2026-12-18 (ポインターとクリック subpage): the
+    target switch is raw+SHOWING from entry and Tab focus
+    reaches it (focus scrolls it into view), but it sat
+    below the fold and out of the pruned snapshot, so the
+    flip rule could not fire and menu-open burned budget.
+    Two reveal steps, one per snapshot so the flip rule
+    re-evaluates after each: (1) a real scroll-bar scr node
+    (role "scroll bar", never a slider) not yet at max is
+    scrolled to max once; (2) bounded Tab walk (<=12),
+    focus movement being the scroll-into-view mechanism.
+    Conservative: Settings context, explicit toggle
+    polarity, target chk absent, some chk already visible
+    (panel/subpage arrival), arrival evidence in history.
+    """
+    if not _settings_context(view):
+        return None
+    phrase = _settings_target_phrase(task)
+    if not phrase:
+        return None
+    off = bool(_TOGGLE_OFF_RE.search(task))
+    on = bool(_TOGGLE_ON_RE.search(task))
+    if off == on:
+        return None
+    ja = _ja_target_query(phrase)
+    words = [w for w in re.split(r"[^0-9a-z]+", _norm(phrase))
+             if len(w) > 2]
+    chks = [n for n in view.nodes(("chk",)) if view.usable(n)]
+    if not chks and not any(
+            n.role == "scroll bar"
+            for n in view.nodes(("scr",))):
+        return None            # not arrived yet
+    for n in chks:
+        lab = _norm(core_label(n.label))
+        if (ja and ja in n.label) or \
+                (words and all(w in lab for w in words)):
+            return None        # visible; flip rule owns it
+    arrived = any(h.startswith(("act ", "chk ", "native ",
+                                 "key Enter"))
+                  for h in history)
+    if not arrived:
+        return None
+    rev = view.snapshot.rev
+    bars = [n for n in view.nodes(("scr",))
+            if n.role == "scroll bar"
+            and n.scroll_max > n.scroll
+            and view.eff.get(n.id)]
+    for bar in bars:
+        if not any(h.startswith(f"scr {bar.id} ")
+                   for h in history):
+            return _hit(
+                "settings-scroll-reveal",
+                [Action("scr", rev, target=bar.id,
+                        amount=bar.scroll_max, absolute=True)],
+                "target toggle below fold; scroll bar to max "
+                "to reveal it", task, view)
+    tabs = sum(1 for h in history if h == "key Tab")
+    if tabs >= 12:
+        return None            # bounded walk; model next
+    return _hit("settings-scroll-reveal",
+                [Action("key", rev, arg="Tab")],
+                "target toggle below fold; Tab walk scrolls "
+                "rows into view", task, view)
+
+
 def _settings_target_rule(task, view, history, pack_settings=()):
     """Act the visible Settings target for a known intent.
 
@@ -1349,8 +2390,13 @@ def _settings_target_rule(task, view, history, pack_settings=()):
         labels = ("ダーク", "dark") if dark else ("ライト", "light")
         cands = [n for n in _core_nodes(view, labels)
                  if view.pressable(n) and not n.destructive]
-        if not cands and not dark:
+        if not cands and not dark and not re.search(
+                r"prefer-light", task, re.I):
             # ja GNOME Appearance offers デフォルト / ダーク --
+            # probe 2026-12-19 (set DW): デフォルト sets
+            # color-scheme='default', NOT 'prefer-light', so
+            # an exact prefer-light task has no GUI row and
+            # must decline here instead of pressing it.
             # there is no ライト button (round-3 dry-run: light
             # theme was the L1 miss).  デフォルト is the light
             # style only with a ダーク sibling in the same
@@ -1418,8 +2464,15 @@ def _settings_target_rule(task, view, history, pack_settings=()):
               "text-scaling-factor", "1.25", "1.0"))):
         if not intent.search(task):
             continue
-        want = not bool(off_re.search(task))
         schema, key, on_value, off_value = native
+        if key == "night-light-enabled" and re.search(
+                r"schedule|automatic|temperature|"
+                r"スケジュール|自動|色温度", task, re.I):
+            # Schedule/temperature are different settings from
+            # the night-light on/off toggle; never native-set
+            # night-light-enabled for them.
+            continue
+        want = not bool(off_re.search(task))
         native_value = on_value if want else off_value
         # An explicit scaling factor outside the allowlist
         # (1.5) must not be silently rounded to 1.25 by the
@@ -1634,9 +2687,13 @@ def _settings_target_rule(task, view, history, pack_settings=()):
     hit = _generic_settings_toggle(task, view, history, pack_settings)
     if hit is not None:
         return hit
-    # Clock format: option button or sel.
+    # Clock format: option button or sel.  This branch
+    # only ever selects 24-hour, so an explicit 12h task
+    # must not enter it (set DW: it pressed 24時制 for a
+    # 12h task; value-control radio-pair owns both poles).
     if re.search(r"clock format|24-hour|24時制|24時間|time format",
-                 task, re.I):
+                 task, re.I) and not re.search(
+                     r"\b12h\b|12-hour|午前", task, re.I):
         cands = [n for n in _core_nodes(
                      view, ("24時制", "24時間", "24-hour"))
                  if view.pressable(n) and not n.destructive]
@@ -2428,6 +3485,103 @@ def _clause_desired(clause: str, view: _View):
     return None, "invalid"   # disabled/readonly/secret/no value
 
 
+
+def _anchored_fields_rule(task, view, history):
+    """Multi-field set where a value is itself a sentence.
+
+    "set File name to report.md and Body to Weekly report.
+    Status: green. then Save." -- clause splitting cuts the
+    Body value at its internal period, the desired-state rule
+    declines, and the model truncates the value the same way
+    (editor-report regression, practical-v2 10/12).  Anchor on
+    the field labels instead: each value runs until the next
+    "and <Label> to" anchor or the trailing named commit, so
+    periods/colons inside a value survive.  Narrow on purpose:
+    a named commit is required and at least one value must
+    contain a sentence break, else _desired_rule owns it.
+    """
+    if "?" in task or _NEGATION.search(task):
+        return None
+    m = re.search(r"\bthen\s+(save|apply|submit)\.?\s*$",
+                  task.strip(), re.I)
+    if not m:
+        return None
+    commit_verb = m.group(1).casefold()
+    body = task.strip()[:m.start()].rstrip()
+    anchors = []
+    for node in view.nodes(("txt",)):
+        if not view.usable(node) or len(_norm(node.label)) < 2:
+            continue
+        pat = re.compile(
+            r"\b(?:set|and)\s+" + re.escape(node.label) +
+            r"\s+to\s+", re.I)
+        for hit in pat.finditer(body):
+            anchors.append((hit.start(), hit.end(), node))
+    if not anchors:
+        return None
+    anchors.sort(key=lambda a: a[0])
+    # One anchor per field, no overlaps.
+    seen = set()
+    for start, end, node in anchors:
+        if node.id in seen:
+            return None
+        seen.add(node.id)
+    if len(anchors) > 5:
+        return None
+    # Prefix before the first anchor is context only
+    # ("In the editor "), never another instruction.
+    prefix = body[:anchors[0][0]].strip()
+    if len(prefix.split()) > 6 or re.search(
+            r"\b(set|press|click|open|delete|remove)\b",
+            prefix, re.I):
+        return None
+    desired = []
+    for i, (start, end, node) in enumerate(anchors):
+        stop = anchors[i + 1][0] if i + 1 < len(anchors) \
+            else len(body)
+        value = body[end:stop].strip()
+        value = re.sub(r"\s+(and|then)$", "", value).strip()
+        if not value or len(value) > 500:
+            return None
+        desired.append((node, value))
+    if not any(". " in v for _, v in desired):
+        return None     # no sentence value: desired rule owns it
+    labels = _COMMIT_VERBS[commit_verb]
+    exact = [n for n in view.nodes(("btn",))
+             if view.pressable(n) and not n.destructive
+             and core_label(n.label) in labels]
+    if len(exact) != 1:
+        return None
+    commit_node = exact[0]
+    windows = {view.window[n.id].id for n, _ in desired}
+    windows.add(view.window[commit_node.id].id)
+    if len(windows) > 1:
+        return None
+    mismatched = [(n, v) for n, v in desired if n.value != v]
+    commit_done = any(
+        h.startswith(f"act {commit_node.id}")
+        for h in history)
+    if not mismatched:
+        if commit_done:
+            return _done(task, view, "already-satisfied",
+                         "anchored field values already match "
+                         "and the named commit already applied")
+        return _hit("commit-only",
+                    [Action("act", view.snapshot.rev,
+                            target=commit_node.id)],
+                    "anchored values already match; task names "
+                    "the commit", task, view)
+    if commit_done:
+        return None     # committed with wrong values: model
+    actions = [Action("set", view.snapshot.rev, target=n.id,
+                      arg=v) for n, v in mismatched]
+    actions.append(Action("act", view.snapshot.rev,
+                          target=commit_node.id))
+    return _hit("anchored-fields", actions,
+                f"{len(mismatched)} anchored field(s) differ; "
+                "sentence values kept whole", task, view)
+
+
 def _desired_rule(task, view, history):
     clauses = _clauses(task)
     if not clauses:
@@ -2701,6 +3855,75 @@ _LEXICON = {
     "printers": ("プリンター", "printers"),
     "wellbeing": ("ウェルビーイング", "wellbeing"),
     "break": ("休憩", "break"),
+    # post-N: settings panel nouns for transition-map matching
+    "privacy": ("プライバシー", "privacy"),
+    "calendar": ("カレンダー", "calendar"),
+    "location services": ("位置情報", "location services"),
+    "recent files": ("最近使ったファイル", "最近のファイル",
+                     "recent files"),
+    "trash": ("ゴミ箱", "trash"),
+    "timezone": ("タイムゾーン", "timezone", "time zone"),
+    "week date": ("週番号", "week date", "weekdate"),
+    "automount": ("自動マウント", "automount"),
+    "about": ("情報", "about"),
+    # post-AB: app-preference nouns (arrival worked, target
+    # toggle label was not in the lexicon: 行番号/シャッター音)
+    "line numbers": ("行番号", "line numbers"),
+    "line number": ("行番号", "line number"),
+    "shutter": ("シャッター", "shutter"),
+    "sound": ("サウンド", "音", "sound"),
+    "thousands": ("桁区切り", "桁", "thousands"),
+    "separator": ("区切り", "separator"),
+    "hidden": ("隠しファイル", "隠し", "hidden"),
+    "measurement": ("測量単位", "測定単位", "単位",
+                    "measurement"),
+    "metric": ("メートル法", "メートル", "metric"),
+    "bell": ("ベル", "警告音", "bell"),
+    "bits": ("ビット", "bits"),
+    "network speed": ("ネットワーク速度", "network speed"),
+    "notification": ("通知", "notification"),
+    "notifications": ("通知", "notifications"),
+    "notify": ("通知", "notify"),
+    "link": ("リンク", "link"),
+    "create": ("作成", "create"),
+    "zeroes": ("ゼロ", "zeroes", "zeros"),
+    "zeros": ("ゼロ", "zeros"),
+    "snippets": ("スニペット", "snippets"),
+    "snippet": ("スニペット", "snippet"),
+    "free apps": ("フリー", "free apps"),
+    "properties": ("プロパティ", "properties"),
+    "visual bell": ("視覚ベル", "visual bell"),
+    # post-AC: prefs-dialog interior nouns (subpage/below-fold
+    # targets); generic ja renderings of preference key nouns
+    "sidebar": ("サイドバー", "sidebar"),
+    "restore": ("復元", "restore"),
+    "session": ("セッション", "session"),
+    "spelling": ("スペルチェック", "スペル", "spelling"),
+    "spellcheck": ("スペルチェック", "スペル", "spellcheck"),
+    "highlight": ("ハイライト", "強調", "highlight"),
+    "current line": ("現在の行", "current line"),
+    "margin": ("マージン", "余白", "margin"),
+    "smooth": ("滑らか", "スムーズ", "smooth"),
+    "geolocation": ("位置情報", "geolocation"),
+    "week": ("週", "week"),
+    "ratings": ("評価", "レーティング", "ratings"),
+    "rating": ("評価", "レーティング", "rating"),
+    # post-AH: arrived prefs dialog, target chk visible, but
+    # its noun was not in the lexicon (wrap/adblock/kill), so
+    # toggle-noun declined and the model burned max_steps.
+    # Generic ja/en renderings of preference key nouns.
+    "grid": ("グリッド", "grid"),
+    "wrap": ("折り返す", "折り返し", "wrap"),
+    "wrapping": ("折り返す", "折り返し", "wrapping"),
+    "adblock": ("広告", "advertisements", "adblock"),
+    "advertisements": ("広告", "advertisements"),
+    "kill": ("終了", "強制停止", "kill"),
+    "dialog": ("ダイアログ", "dialog"),
+    "reverse": ("逆順", "逆", "reverse"),
+    "logout": ("ログアウト", "logout"),
+    "inhibit": ("抑制", "inhibit"),
+    "nonfree": ("非フリー", "プロプライエタリ", "nonfree",
+                "proprietary"),
 }
 # Labels so generic (app-name nouns) that a visible match does
 # NOT mean the named target is on screen: unknown-B scan/sysmon
@@ -2708,7 +3931,8 @@ _LEXICON = {
 _GENERIC_LABELS = {"スキャン", "scan", "地図", "マップ", "map",
                    "カメラ", "camera", "プロセス", "process",
                    "検索", "search", "追加", "add", "コピー",
-                   "copy", "設定", "settings", "表示", "view"}
+                   "copy", "設定", "settings", "表示", "view",
+                   "環境設定", "preferences"}
 _ACTIONABLE_TASK = re.compile(
     r"\b(turn|set|show|hide|enable|disable|add|create|copy|"
     r"select|choose|sort|open|change|make|use)\b|"
@@ -2734,7 +3958,13 @@ def _label_matches_task(node, task, specific=False):
         labels = [x for x in labels
                   if x.casefold() not in _GENERIC_LABELS]
     core = core_label(node.label)
-    return any(core and (core in x or x in core
+    # Post-AB Calculator: core_label("f(x)") == "f" and
+    # "f" in "preferences" made toggle-noun press f(x) twice,
+    # blocking preferences arrival.  A short core contained in
+    # a fragment is not a match; fragment-in-label still is
+    # (音 in シャッター音).
+    return any(core and (x in core or core == x
+                         or (len(core) >= 3 and core in x)
                          or _norm(x) in _norm(node.label))
                for x in labels if x)
 
@@ -2980,12 +4210,28 @@ def _toggle_noun_rule(task, view, history):
     if not re.search(r"\bturn (on|off)\b|\b(enable|disable)\b|"
                      r"オン|オフ", task, re.I):
         return None
+    if _reveal_owns(task, view, history):
+        return None
     toggles = {t.id for t in _menu_toggles(view)}
     cands = [n for n in view.nodes(("chk",))
              if n.id not in toggles and view.pressable(n)
              and not n.destructive
              and _label_matches_task(n, task, specific=True)]
-    if len(cands) != 1:
+    if len(cands) > 1:
+        # Same-name chk twins (AD/AF Text Editor: menu check
+        # item + prefs check box, same label and state, bound
+        # to one setting): flipping either flips the backend,
+        # so pick deterministically instead of declining into
+        # a live-resolution ambiguity refusal.  Differing
+        # states are genuinely ambiguous: decline.
+        if len({(core_label(c.label).casefold(), c.checked)
+                for c in cands}) != 1:
+            return None
+        cands.sort(key=lambda c: (
+            core_label(view.window[c.id].label).casefold()
+            not in _PREFS_TITLES,
+            not view.window[c.id].focused, c.id))
+    if not cands:
         return None
     node = cands[0]
     if node.checked is want:
@@ -2999,7 +4245,7 @@ def _toggle_noun_rule(task, view, history):
                 task, view)
 
 
-def _generic_menu_rule(task, view, history):
+def _generic_menu_rule(task, view, history, rule_history=(), dialog_pages=()):
     """Open main/document menu when the named target is absent.
 
     Fires only when: task is an actionable change, no pressable
@@ -3014,6 +4260,17 @@ def _generic_menu_rule(task, view, history):
         return None
     if re.search(r"\brun (?:the )?command\b", task, re.I):
         return None
+    if _reveal_owns(task, view, history):
+        return None
+    if _prefs_arrived(view, dialog_pages):
+        # Set AT: gtk-action dialog arrived (Preferences window
+        # with rows in snapshot) but target row is on another
+        # page; opening the main menu behind the dialog
+        # derailed every Web pack task.  Prefs-explore/model
+        # own the dialog interior.
+        return None
+    if list(rule_history).count("generic-menu-open") >= 1:
+        return None      # id renumbering defeats the id guard
     toggles = _menu_toggles(view)
     if not toggles or toggles[0].checked:
         return None
@@ -3032,7 +4289,7 @@ def _generic_menu_rule(task, view, history):
         "that may hide it")
 
 
-def _menu_item_rule(task, view, history):
+def _menu_item_rule(task, view, history, rule_history=(), dialog_pages=()):
     """Press a visible menu item matching the task nouns.
 
     After generic-menu-open (or any open menu: a checked menu
@@ -3042,6 +4299,15 @@ def _menu_item_rule(task, view, history):
     btn items are pressed once (history-guarded).  Requires an
     open menu so ordinary screens keep desired-rule semantics.
     """
+    if _reveal_owns(task, view, history):
+        return None
+    if _prefs_arrived(view, dialog_pages):
+        # Set AU: menu items behind an arrived prefs dialog
+        # derail the interior exploration; prefs-explore /
+        # toggle-noun own the dialog.
+        return None
+    if list(rule_history).count("menu-item") >= 2:
+        return None      # reopened-menu press loop (AD-AF)
     toggles = _menu_toggles(view)
     if not toggles or not any(t.checked for t in toggles):
         return None
@@ -3154,9 +4420,30 @@ def _empty_snapshot_rule(task, view, history):
     usable = [n for n in view.snapshot.walk()
               if n.kind in ("btn", "lnk", "chk", "txt", "sel")
               and view.eff.get(n.id)]
+    # Readiness/empty separation (post-AK): an explicitly
+    # not-ready snapshot (no-window / shell-only /
+    # dialog-empty) is a loading state, not an observed empty
+    # UI.  Wait boundedly (3x) before any model decode, even
+    # with nothing tried yet and even if chrome controls
+    # (close) are usable; native rules earlier in match_rule
+    # already had their chance, so this never blocks a
+    # decode-0 native pass.  A merely target-absent ready
+    # snapshot keeps the old once-after-action behaviour.
+    readiness = getattr(view.snapshot, "readiness", "ready")
+    waits = sum(1 for h in history if h.startswith("wait "))
+    if readiness != "ready":
+        if waits >= 3:
+            return None
+        return _hit("empty-snapshot-wait",
+                    [Action("wait", view.snapshot.rev,
+                            amount=1500)],
+                    f"snapshot readiness={readiness}; wait "
+                    "for the app/dialog to finish loading "
+                    "instead of operating an empty shell",
+                    task, view)
     if len(usable) > 0:
         return None
-    if any(h.startswith("wait ") for h in history):
+    if waits:
         return None
     if not any(h.startswith(("key ", "act ", "chk "))
                for h in history):
@@ -3222,7 +4509,2562 @@ def _save_as_rule(task, view, history):
     return None
 
 
-def _preferences_shortcut_rule(task, view, history):
+_PREFS_TITLES = ("設定", "環境設定", "preferences", "settings")
+# Set AZ: terminal-class apps name the preferences entry by
+# the profile it edits (Ptyxis menu: プロファイルを編集,
+# probe-verified 2026-12-18; app.preferences also exists but
+# the AY pack carried no gtk-action seed, so arrival hunted
+# a 設定 item that is not in the menu).  Entry labels only --
+# dialog titles stay _PREFS_TITLES.
+_PREFS_ENTRY_LABELS = _PREFS_TITLES + (
+    "プロファイルを編集", "edit profile",
+    "プロファイル設定", "profile settings")
+
+
+def _pack_window_hints(dialog_pages=()):
+    return tuple(h.strip().casefold()
+                 for dp in dialog_pages
+                 for h in str(getattr(dp, "window", "")).split(",")
+                 if h.strip())
+
+
+_IDENTITY_GENERIC = {"org", "gnome", "freedesktop", "app",
+                     "application", "setup", "preferences",
+                     "settings"}
+
+
+def _identity_tokens(text):
+    return {t for t in re.findall(r"[a-z0-9]+",
+                                  str(text or "").casefold())
+            if len(t) >= 3 and t not in _IDENTITY_GENERIC}
+
+
+def _identity_matches(identity, *hints) -> bool:
+    """App identity vs pack hint / bus name / schema (set BF).
+
+    Empty Web/Maps snapshots carry the application name
+    (epiphany / gnome-maps) but no window title, while pack
+    hints are localised titles (ウェブ / マップ) and bus names
+    are reverse-DNS (org.gnome.Epiphany).  Match on normalised
+    substring either way (ja titles) or on a shared specific
+    token (epiphany, maps, contacts); generic tokens
+    (org/gnome/app) never identify an app by themselves.
+    """
+    ident = _norm(str(identity or ""))
+    if not ident:
+        return False
+    ident_tok = _identity_tokens(ident)
+    for hint in hints:
+        h = _norm(str(hint or ""))
+        if not h:
+            continue
+        if h in ident or ident in h:
+            return True
+        if ident_tok & _identity_tokens(h):
+            return True
+    return False
+
+
+def _snapshot_apps(view):
+    return tuple(getattr(view.snapshot, "apps", ()) or ())
+
+
+_SIDEBAR_TAB_ROLES = ("page tab", "list item", "tree item")
+_SIDEBAR_TAB_EXCLUDE = (
+    "検索", "search", "メニュー", "menu", "ヘルプ", "help",
+    "について", "about", "閉じる", "close", "戻る", "back",
+    "保存", "save", "適用", "apply", "キャンセル", "cancel",
+    "追加", "add", "削除", "delete", "remove", "ok")
+
+
+def _sidebar_page_tabs(view, nodes):
+    """Sidebar page tabs of a setup dialog (set BP).
+
+    Typing Booster (set BO) arrives on a page with no chk
+    rows at all: only noact sidebar page tabs
+    (辞書と入力メソッド/オプション/外見...) plus a close
+    button, so the >=2 chk/sel arrival shape never held,
+    prefs-explore/dialog-row never fired, and the model
+    closed the window.  Labelled enabled page-tab /
+    list-item / tree-item btns are the walkable pages;
+    commit/close/search labels are not pages.
+    """
+    return [n for n in nodes
+            if n.kind == "btn"
+            and (n.role in _SIDEBAR_TAB_ROLES
+                 or (n.role in ("", "button") and n.focusable
+                     and 2 <= len(core_label(n.label)) <= 24))
+            and n.label and not n.destructive
+            and view.eff.get(n.id)
+            and core_label(n.label).casefold()
+            not in _SIDEBAR_TAB_EXCLUDE]
+
+
+def _prefs_dialog_windows(view, dialog_pages=()):
+    """Preferences dialog windows present in the snapshot.
+
+    Broader than the old pressable-controls test (set AU:
+    dialog arrived with rows, yet generic-menu-open /
+    preferences-arrival still fired 4+6 times because the
+    arrived test missed snapshots whose rows were not
+    pressable yet).  A prefs-titled window carrying any
+    chk/sel row, or any pressable control, is an arrived
+    dialog: its interior owns the task, menus behind it
+    do not.
+    """
+    out = []
+    # Set AV trajectory: the prefs dialog is a win node
+    # nested inside the main window (win w2 under win w1),
+    # not a top-level snapshot window -- top-level-only
+    # detection read "dialog never arrived" while the
+    # dialog rows were in the snapshot, so explore fired
+    # 0 times and menu rules kept the step.
+    hints = _pack_window_hints(dialog_pages)
+    for w in view.snapshot.walk():
+        if w.kind != "win":
+            continue
+        title = core_label(w.label).casefold()
+        titled = any(t in title for t in _PREFS_TITLES)
+        hinted = any(h in title for h in hints)
+        # Set BX: after panel arrival the GNOME Settings
+        # window title becomes the panel name (プライバシー
+        # とセキュリティ), which carries neither a prefs
+        # title nor the pack window hint (設定), so
+        # dialog-row/explore read "not arrived" on exactly
+        # the panel they navigated to.  A sidebar-panel
+        # title plus a Settings pack hint is arrival proof;
+        # without the hint a lone 外観-titled app dialog
+        # must not count as Settings.
+        settings_panel = (
+            title in {core_label(s).casefold()
+                      for s in _SETTINGS_SIDEBAR}
+            and any(h in ("設定", "settings",
+                          "gnome-control-center",
+                          "control-center") for h in hints))
+        # Set BZ (BY seam): inside a Settings subpage the
+        # window title becomes the subpage name (タイピング /
+        # 見る), neither panel nor prefs title, so dialog-row
+        # read "not arrived" exactly where the beep/magnifier
+        # rows live.  Settings context (sidebar labels) plus
+        # a Settings pack hint plus chk/sel rows is arrival
+        # proof for a top-level window.
+        settings_subpage = (
+            w in view.snapshot.windows
+            and any(h in ("設定", "settings",
+                          "gnome-control-center",
+                          "control-center") for h in hints)
+            and _settings_context(view))
+        if not titled and not hinted and not settings_panel \
+                and not settings_subpage:
+            continue
+        nodes = list(w.walk())
+        rows = [n for n in nodes if n.kind in ("chk", "sel")]
+        if (settings_panel or settings_subpage) and rows:
+            out.append(w)
+            continue
+        if titled and (rows or any(
+                n.kind in ("btn", "txt")
+                and (n.kind == "txt" or view.pressable(n))
+                for n in nodes)):
+            out.append(w)
+        elif hinted and len(rows) >= 2 and (
+                len(rows) >= 3
+                or any(n.role == "page tab" for n in nodes)
+                or any(core_label(n.label).casefold() in
+                       ("ok", "apply", "適用", "閉じる", "close")
+                       for n in nodes if n.kind == "btn")):
+            # Set BD (BC Hangul): standalone setup window
+            # titled "IBusHangul Setup" carries no prefs
+            # title, so arrival/explore/row rules declined
+            # while both target rows sat visible.  A pack
+            # window hint matching the title plus a setup-
+            # dialog shape (>=2 chk/sel rows and OK/Apply/
+            # page-tab or >=3 rows) is dialog proof.  The
+            # shape guard keeps a hint naming the app main
+            # window (menu chk only) from counting.
+            out.append(w)
+        elif hinted and len(_sidebar_page_tabs(view, nodes)) >= 2 \
+                and (rows
+                     or any(n.role == "page tab" for n in nodes)
+                     or any(core_label(n.label).casefold() in
+                            ("ok", "apply", "適用", "閉じる",
+                             "close")
+                            for n in nodes if n.kind == "btn")):
+            # Set BP (BO Typing Booster): page 1 carries no
+            # chk/sel rows, only sidebar page tabs + close.
+            # Pack window hint + >=2 sidebar tabs + dialog
+            # furniture (close/OK, a real page tab, or some
+            # row) is arrival proof; the furniture guard
+            # keeps a hinted main window with a plain
+            # sidebar list from counting as a dialog.
+            out.append(w)
+    return out
+
+
+def _prefs_arrived(view, dialog_pages=()) -> bool:
+    """A preferences dialog window with controls is present."""
+    return bool(_prefs_dialog_windows(view, dialog_pages))
+
+
+def _preferences_arrival_rule(task, view, history,
+                              rule_history=(), dialog_pages=()):
+    """Deterministic preferences arrival (post-AB).
+
+    AB measured arrival itself mostly worked (menu -> 設定 item
+    or Ctrl+,) but the chain broke at the seams: a false
+    toggle-noun press opened the wrong menu, Ctrl+, burned its
+    once-only guard on a still-loading empty snapshot, and a
+    menu that opened a snapshot late was never followed by the
+    exact 設定 item.  State machine over history, general
+    GNOME shape, no app names:
+      exact 設定/Preferences item visible -> press it;
+      near-empty snapshot -> wait once (do not burn Ctrl+,);
+      menu open without the item -> Escape, then Ctrl+,;
+      menu never opened -> open the main menu;
+      menu opened and closed without the item -> Ctrl+,;
+      Ctrl+, sent, still no dialog -> reopen menu once.
+    Arrival (設定 dialog with controls) ends the rule; toggle
+    rules/model own the inside.
+    """
+    if _reveal_owns(task, view, history):
+        return None
+    if not re.search(r"preference|settings|設定", task, re.I):
+        return None
+    if getattr(view.snapshot, "readiness", "ready") != "ready":
+        # Readiness/empty separation: a loading shell/dialog
+        # is owned by empty-snapshot-wait; arrival must not
+        # burn its total-step cap waiting on it.
+        return None
+    if _settings_context(view) or _prefs_arrived(view, dialog_pages):
+        return None
+    if list(rule_history).count("preferences-arrival") >= 4:
+        return None      # total cap: id renumbering loop guard
+    rev = view.snapshot.rev
+    # AD-AF: after the prefs item was pressed, arrival kept
+    # cycling (reopen menu / Escape / Ctrl+,) when the dialog
+    # was not recognised as arrived.  An act after the menu
+    # was opened (or a menu-item rule step) is that press:
+    # from then on, never reopen or shortcut -- wait once
+    # for the dialog, close a reopened menu once, else
+    # decline to explore/model.
+    _open_idx = [i for i, h in enumerate(history)
+                 if h.startswith("chk ")
+                 and h.endswith(" on")]
+    item_pressed = "menu-item" in rule_history or bool(
+        _open_idx and any(
+            h.startswith("act ")
+            for h in history[_open_idx[-1] + 1:]))
+    items = [n for n in view.nodes(("btn", "lnk", "chk"))
+             if view.pressable(n) and not n.destructive
+             and core_label(n.label).casefold()
+             in _PREFS_ENTRY_LABELS]
+    if items:
+        pick = items[0]
+        if item_pressed or f"act {pick.id}" in history:
+            if history and not history[-1].startswith(
+                    "key Escape"):
+                return _hit(
+                    "preferences-arrival",
+                    [Action("key", rev, arg="Escape")],
+                    "menu reopened after preferences item "
+                    "press; close it, do not press again",
+                    task, view)
+            return None
+        return _hit("preferences-arrival",
+                    [_press_action(view, pick)],
+                    f"press {pick.label} to open preferences",
+                    task, view)
+    usable = [n for n in view.snapshot.walk()
+              if n.kind in ("btn", "lnk", "chk", "txt", "sel")
+              and view.eff.get(n.id)]
+    if len(usable) <= 1:
+        if any(h.startswith("wait ") for h in history):
+            return None
+        return _hit("preferences-arrival",
+                    [Action("wait", rev, amount=1500)],
+                    "app still loading; wait before spending "
+                    "the Ctrl+, shortcut", task, view)
+    toggles = _menu_toggles(view)
+    main = next((t for t in toggles
+                 if core_label(t.label).casefold() in
+                 ("メインメニュー", "main menu")), None)
+    menu_open = any(t.checked for t in toggles)
+    opens = sum(1 for h in history
+                if h.startswith("chk ") and h.endswith(" on"))
+    ctrl_sent = any(h.startswith("key ctrl+,")
+                    for h in history)
+    if menu_open:
+        if item_pressed:
+            if history and not history[-1].startswith(
+                    "key Escape"):
+                return _hit(
+                    "preferences-arrival",
+                    [Action("key", rev, arg="Escape")],
+                    "menu reopened after preferences item "
+                    "press; close it once", task, view)
+            return None
+        if ctrl_sent:
+            return None
+        if history and history[-1].startswith("key Escape"):
+            return _hit("preferences-arrival",
+                        [Action("key", rev, arg="ctrl+,")],
+                        "menu has no preferences item; Ctrl+,",
+                        task, view)
+        return _hit("preferences-arrival",
+                    [Action("key", rev, arg="Escape")],
+                    "close menu without preferences item "
+                    "before Ctrl+,", task, view)
+    if item_pressed:
+        if not any(h.startswith("wait ") for h in history):
+            return _hit(
+                "preferences-arrival",
+                [Action("wait", rev, amount=1500)],
+                "preferences item pressed; wait once for "
+                "the dialog instead of reopening the menu",
+                task, view)
+        return None
+    if opens == 0 and main is not None:
+        return _open_menu_hit(
+            "preferences-arrival", task, view, history, None,
+            "open main menu to reach preferences",
+            toggle=main)
+    if not ctrl_sent:
+        return _hit("preferences-arrival",
+                    [Action("key", rev, arg="ctrl+,")],
+                    "menu route gave no preferences item; "
+                    "GNOME Ctrl+, shortcut", task, view)
+    if opens < 2 and main is not None:
+        return _open_menu_hit(
+            "preferences-arrival", task, view, history, None,
+            "Ctrl+, gave no dialog; reopen main menu",
+            max_opens=3, toggle=main)
+    return None
+
+
+
+_ROW_KEY_GENERIC = {"enable", "disable", "show", "hide",
+                    "use", "allow", "visible", "enabled"}
+
+
+def _row_key_match(task, key_words):
+    """Score a pack row/negative key against the task.
+
+    Set AY generalization: AX tasks named the full key
+    ('col 16 visible'); other apps' keys carry generic
+    verbs the task may drop ('enable adblock' vs 'turn on
+    adblock', 'show location marker' vs 'turn on location
+    marker').  Match when the key tokens minus generic
+    verbs are all in the task; score by the specific-token
+    count so the most specific key wins and ties decline.
+    Returns score or None."""
+    task_tok = set(re.findall(r"[a-z0-9]+", task.casefold()))
+    kt = set(re.findall(r"[a-z0-9]+",
+                        str(key_words).casefold()))
+    specific = kt - _ROW_KEY_GENERIC
+    if not specific:
+        specific = kt
+    if specific and specific <= task_tok:
+        # Set CW: total matched tokens break the tie between
+        # a generic key ("enable", CU duplicate) and a
+        # backend-qualified explored key ("rdp enable")
+        # naming the same row family -- the qualified key
+        # is the more specific identification and must win,
+        # while true ties (two generic enables) still
+        # decline downstream.
+        return len(specific) * 10 + len(kt & task_tok)
+    return None
+
+
+def _turn_want(task):
+    """(want_bool) for an explicit turn on/off prefs task."""
+    if not re.search(r"preference|settings|設定", task, re.I):
+        return None
+    if not re.search(r"\bturn (on|off)\b|\b(enable|disable)\b",
+                     task, re.I):
+        return None
+    # Explicit turn on/off wins over key-name polarity:
+    # "turn on disable printing" wants the disable-* key
+    # true (set AW lockdown tasks read exactly like that).
+    m = re.search(r"\bturn (on|off)\b", task, re.I)
+    if m:
+        return m.group(1).casefold() == "on"
+    if re.search(r"\b(disable|hide)\b", task, re.I):
+        return False
+    if re.search(r"\b(enable|show)\b", task, re.I):
+        return True
+    return None
+
+# Set CG aid+label identification: AccessibleId coverage
+# is ~half of actionable labelled nodes (CF spike) and
+# semantic ids (enable_adblock_switch, showLineNumbers)
+# are locale-independent, while row labels are ja and
+# often differ from the gschema summary translation.
+# Neither signal alone is complete -- generic/template
+# ids and duplicate ids exist -- so identification uses
+# both: aid tokens must carry every specific key token,
+# and the label must not belong to a sibling key.
+_AID_GENERIC = {
+    "switch", "toggle", "button", "btn", "row", "check",
+    "checkbox", "checkbutton", "adw", "gtk", "cc",
+    "object", "preferences", "settings", "setting",
+    "enable", "disable", "show", "hide", "use", "allow",
+    "visible", "enabled", "the", "a", "an"}
+
+
+def _aid_tokens(node):
+    """AccessibleId -> content tokens (camel/snake/kebab
+    split, generic widget suffixes dropped).  Template
+    ids (___object_4___, AdwViewSwitcherButton) reduce
+    to empty/generic and never identify a row."""
+    aid = str(getattr(node, "accessible_id", "") or "")
+    if not aid or aid.startswith("___"):
+        return set()
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", aid)
+    spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
+    toks = {t for t in re.findall(r"[a-z0-9]+",
+                                  spaced.casefold())
+            if t not in _AID_GENERIC and not t.isdigit()}
+    return toks
+
+
+def _aid_matches_key(node, key_words):
+    """True when the node's AccessibleId carries every
+    specific token of the pack key (generic verbs dropped
+    on both sides, as in _row_key_match)."""
+    kt = set(re.findall(r"[a-z0-9]+",
+                        str(key_words).casefold()))
+    specific = kt - _ROW_KEY_GENERIC
+    if not specific:
+        specific = kt
+    at = _aid_tokens(node)
+    return bool(specific) and bool(at) and specific <= at
+
+
+def _nav_graph_rule(task, view, history, rule_history=(),
+                    nav_graph=()):
+    """Follow an L0 nav-graph route deterministically.
+
+    OS-exposure arrival, fork-free: setup exploration
+    materialized the panels once and recorded panel id ->
+    subpage entry label+aid -> row label+aid, the row tied
+    to its schema/key by dconf-diff (probe_nav_graph).
+    Runtime walks that graph instead of searching: row
+    visible -> flip it (exact label, or aid when labels
+    collide); subpage entry visible -> press it; else
+    native panel deep-link + one settle wait.  Anything
+    the graph cannot prove (ambiguous key, wrong app,
+    entry/row absent after arrival) declines to the
+    existing arrival patches, which stay as fallback.
+    Identification is exact-only -- the labels were
+    observed live, fuzzy matching is what dconf-diff
+    identity exists to prevent.  Rule name/reason carry
+    the attribution (panel/subpage/row/schema key) so
+    trajectory separates nav-graph flips from native and
+    from dialog-row identification."""
+    if not nav_graph:
+        return None
+    if sum(1 for r in rule_history if r == "nav-graph") >= 6:
+        return None          # graph walk budget; fallback owns
+    want = _turn_want(task)
+    if want is None:
+        return None
+    best = []
+    for e in nav_graph:
+        score = _row_key_match(task, getattr(e, "key_words", ""))
+        if score is not None:
+            best.append((score, e))
+    if not best:
+        return None
+    top = max(b[0] for b in best)
+    best = [b[1] for b in best if b[0] == top]
+    if len({(e.schema, e.key_name) for e in best}) != 1:
+        return None          # ambiguous key identification
+    entry = best[0]
+    titles = [core_label(w.label).casefold()
+              for w in view.snapshot.walk() if w.kind == "win"]
+    apps = _snapshot_apps(view)
+    if entry.panel:
+        if not _settings_context(view):
+            return None      # not in Settings; launch/search owns
+    else:
+        hints = [h.strip().casefold()
+                 for h in str(entry.window or "").split(",")
+                 if h.strip()]
+        if hints and not (
+                any(h in t for h in hints for t in titles)
+                or any(_identity_matches(a, h)
+                       for a in apps for h in hints)):
+            return None      # another app's graph route
+    route = (f"panel={entry.panel or '-'} "
+             f"subpage={entry.subpage_label or '-'} "
+             f"row={entry.row_label} "
+             f"key={entry.schema} {entry.key_name}")
+    rev = view.snapshot.rev
+    # 1. Row visible: flip / done.  A same-label row claimed
+    # by a different backend key is indistinguishable by
+    # label alone; only a recorded aid may separate them.
+    label_cf = core_label(entry.row_label).casefold()
+    collide = any(
+        (o.schema, o.key_name) != (entry.schema, entry.key_name)
+        and core_label(o.row_label).casefold() == label_cf
+        for o in nav_graph)
+    # Generic template aids repeat across rows (DC probe:
+    # enable_switch on bounce/sticky/slowkeys rows alike);
+    # a non-unique aid identifies nothing and must not
+    # outrank the exact label.
+    _aid_counts = {}
+    for n in view.snapshot.walk():
+        aid = getattr(n, "accessible_id", "") or ""
+        if aid and n.kind in ("chk", "btn"):
+            _aid_counts[aid] = _aid_counts.get(aid, 0) + 1
+    # Template aids observed live (DC/DD): suffixes,
+    # enable_switch -- they name the widget shape, not the
+    # row, and a unique occurrence in one snapshot is
+    # coincidence (DD rdp flip hit a header chk carrying
+    # suffixes on the panel top).  Generic aids may only
+    # corroborate an exact label, never identify alone.
+    _generic_aid = entry.row_aid.casefold() in (
+        "suffixes", "enable_switch", "switch", "toggle",
+        "check", "checkbox", "row", "button")
+    def _row_match(n, kinds):
+        if n.kind not in kinds or not view.pressable(n) \
+                or n.destructive:
+            return False
+        label_ok = core_label(n.label).casefold() == label_cf
+        if entry.row_aid and \
+                getattr(n, "accessible_id", "") == entry.row_aid \
+                and (label_ok
+                     or (not _generic_aid
+                         and _aid_counts.get(entry.row_aid, 0)
+                         == 1)):
+            return True
+        return not collide and label_ok
+    cands = [n for n in view.snapshot.walk()
+             if _row_match(n, ("chk",))]
+    if cands and len({c.checked for c in cands}) == 1:
+        node = cands[0]
+        via = "aid" if entry.row_aid and getattr(
+            node, "accessible_id", "") == entry.row_aid \
+            else "label"
+        if node.checked is want:
+            return _done(task, view, "nav-graph",
+                         f"nav-graph {route} already "
+                         f"{'on' if want else 'off'} via {via}")
+        if any(h in (f"chk {node.id} on", f"chk {node.id} off")
+               for h in history):
+            return None      # flipped once; verify/model owns
+        return _hit("nav-graph",
+                    [Action("chk", rev, target=node.id,
+                            arg="on" if want else "off")],
+                    f"nav-graph {route} flip via {via}",
+                    task, view)
+    btns = [n for n in view.snapshot.walk()
+            if _row_match(n, ("btn",))
+            and n.role in ("list item", "button",
+                           "toggle button", "")]
+    if len(btns) == 1 and f"act {btns[0].id}" not in history:
+        # Btn-kind switch row: state unknown, press once,
+        # backend verify owns the verdict (dialog-row shape).
+        return _hit("nav-graph",
+                    [Action("act", rev, target=btns[0].id)],
+                    f"nav-graph {route} btn-row press",
+                    task, view)
+    # 2. Subpage entry visible (and we are not inside it):
+    # press it.  Inside proof is the subpage as window
+    # title with the entry gone -- then row/reveal own it.
+    if entry.subpage_label:
+        sub_cf = core_label(entry.subpage_label).casefold()
+        entries = [n for n in view.snapshot.walk()
+                   if n.kind in ("btn", "lnk")
+                   and view.pressable(n) and not n.destructive
+                   and n.checked is not True
+                   and (core_label(n.label).casefold() == sub_cf
+                        or (entry.subpage_aid and getattr(
+                            n, "accessible_id", "")
+                            == entry.subpage_aid))]
+        if len({core_label(n.label).casefold()
+                for n in entries}) == 1:
+            node = entries[0]
+            if f"act {node.id}" in history:
+                return None  # pressed, still here; fallback
+            _entry_tries = sum(
+                1 for r in rule_history if r == "nav-graph") \
+                - (1 if any(h.startswith(
+                    "native settings-panel:") for h in history)
+                   else 0) \
+                - (1 if f"wait {_SETTLE_WAIT_MS}" in history
+                   else 0)
+            if _entry_tries >= 2:
+                # DD slowkeys: entry press grab_focus-
+                # refused, errors never enter history, and
+                # the rule refired until the error breaker.
+                # Two entry presses (deep-link/settle firings
+                # discounted) with the entry still visible
+                # and the row absent means the press is not
+                # landing; fallback owns the step.
+                return None
+            return _hit("nav-graph",
+                        [Action("act", rev, target=node.id)],
+                        f"nav-graph {route} press subpage entry "
+                        f"{node.label}", task, view)
+        if sub_cf in titles:
+            return None      # inside; row absent/pruned, fallback
+    # 3. Panel deep-link (Settings routes only), once +
+    # settle, mirroring _settings_panel_rule's state shape.
+    if entry.panel:
+        panel = next(((pid, ja, en) for pid, ja, en, _t
+                      in _SETTINGS_PANELS
+                      if pid == entry.panel), None)
+        if panel is None:
+            return None      # unknown panel id; fallback
+        _pid, ja, en = panel
+        on_panel = core_label(ja).casefold() in titles \
+            or core_label(en).casefold() in titles \
+            or any(n.checked is True
+                   for n in _core_nodes(view, (ja, en),
+                                        kinds=("btn", "lnk")))
+        native_done = any(
+            h.startswith(f"native settings-panel:{entry.panel}")
+            for h in history)
+        if on_panel and native_done:
+            return None      # arrived; entry/row fallback owns
+        # DC rdp: already on the host panel top with the
+        # subpage entry below the fold/pruned -- declining
+        # handed the step to the model, which looped.  One
+        # deep-link to the same panel is the reveal attempt
+        # (panel reposition); if the entry is still absent
+        # after settle, native_done declines to fallback.
+        if native_done:
+            if f"wait {_SETTLE_WAIT_MS}" not in history:
+                return _hit("nav-graph",
+                            [Action("wait", rev,
+                                    amount=_SETTLE_WAIT_MS)],
+                            f"nav-graph {route} panel switch "
+                            "issued; wait to settle", task, view)
+            return None      # settled, still absent; fallback
+        return _hit("nav-graph",
+                    [native_panel_action(rev, entry.panel)],
+                    f"nav-graph {route} native panel deep-link",
+                    task, view)
+    return None
+
+
+def _dialog_negative_rule(task, view, history, dialog_pages=()):
+    """Set a negative-map key natively (set AY).
+
+    The setup probe verified this bool key has no
+    preferences row (lockdown/disable/no-summary), so
+    dialog exploration cannot close the task -- AW burned
+    86 explore firings on exactly these.  The driver layer
+    sets it via the native app-setting spec (bool only,
+    sensitive schemas denied in actions), labelled native,
+    never GUI success.  Guards: explicit turn on/off
+    preferences task, exactly one maximal negative key
+    named, the pack page window hint visible in the
+    snapshot (packs for several apps load together; another
+    app's key must not fire), fired once."""
+    if not dialog_pages:
+        return None
+    want = _turn_want(task)
+    if want is None:
+        return None
+    titles = [core_label(w.label).casefold()
+              for w in view.snapshot.walk() if w.kind == "win"]
+    apps = _snapshot_apps(view)
+    best = []
+    for dp_index, dp in enumerate(dialog_pages):
+        hints = [h.strip().casefold()
+                 for h in str(getattr(dp, "window", "")).split(",")
+                 if h.strip()]
+        # Set BE ownership: a negative key needs no UI, so an
+        # empty/not-ready snapshot (no titles observed) must
+        # not hand the step to readiness wait -- BD Epiphany
+        # burned empty-snapshot-wait x3 exactly here.
+        # Set BF identification: the empty snapshot now names
+        # its application, so proof is title match, app-vs-hint
+        # match, or app-vs-schema match (localised hint vs
+        # epiphany identity).  Observed identity that matches
+        # none of these blocks -- another app's key must not
+        # fire just because the snapshot is empty.  No identity
+        # observed at all keeps the BE allowance; cross-pack
+        # ambiguity is still guarded below by the
+        # exactly-one-maximal-key check.
+        title_proof = any(h in t for h in hints
+                          for t in titles)
+        # Set CA: on a leftover Settings panel the title is
+        # the panel name (共有), not 設定, and the app
+        # identity (gnome-control-center) shares no token
+        # with the hint -- BZ disable-lock-screen negative
+        # never fired.  Settings sidebar context plus a
+        # Settings pack hint is ownership proof.
+        if any(h in ("設定", "settings",
+                     "gnome-control-center",
+                     "control-center") for h in hints) \
+                and _settings_context(view):
+            title_proof = True
+        app_hint_proof = any(
+            _identity_matches(a, h)
+            for a in apps for h in hints)
+        for kw, schema, key_name in getattr(
+                dp, "negative_rows", ()):
+            proof = (not hints or title_proof
+                     or app_hint_proof
+                     or (not titles and not apps)
+                     or any(_identity_matches(a, schema)
+                            for a in apps))
+            if not proof:
+                continue
+            score = _row_key_match(task, kw)
+            if score is not None:
+                best.append((score, kw, schema, key_name,
+                             dp_index))
+    if not best:
+        return None
+    top = max(b[0] for b in best)
+    best = [b for b in best if b[0] == top]
+    targets = sorted({(b[2], b[3]) for b in best})
+    if len(targets) != 1:
+        # Set BV: the same key name duplicated across
+        # schemas of ONE pack page (Papers Previewer +
+        # Default window-maximized in BU) is one app's
+        # window state recorded twice, not ambiguity
+        # between apps -- set every duplicate.  Duplicates
+        # spanning pages/apps still decline.
+        if (len({b[4] for b in best}) != 1
+                or len({b[3] for b in best}) != 1
+                or len(targets) > 4):
+            return None      # ambiguous key identification
+    kw = best[0][1]
+    specs = [(f"native app-setting:{schema}:{key_name}="
+              f"{'true' if want else 'false'}")
+             for schema, key_name in targets]
+    # Native is a barrier verb (one per batch), so
+    # same-page duplicates are set one per step; history
+    # tracks which duplicates already fired.
+    pending = [t for t, spec in zip(targets, specs)
+               if not any(h.startswith(spec)
+                          for h in history)]
+    if not pending:
+        return None          # set once; verify/model owns
+    schema, key_name = pending[0]
+    try:
+        actions = [native_app_setting_action(
+            view.snapshot.rev, schema, key_name, want)]
+    except Exception:
+        return None
+    return _hit("dialog-negative", actions,
+                f"negative map: {kw} has no preferences row; "
+                f"native app-setting "
+                + ", ".join(f"{s} {k}" for s, k in targets),
+                task, view)
+
+
+def _dialog_row_rule(task, view, history, dialog_pages=()):
+    """Flip the dialog row a pack row map identifies (set AX).
+
+    AW: prefs-explore walked the nested dialog (86 firings)
+    but no task closed -- 'col 10 visible' names no row
+    label, toggle-noun saw dozens of generic matches and
+    declined, and the flat dialog_pages entry list had lost
+    which label belongs to which key.  The pack now carries
+    structured rows (key words -> candidate row labels from
+    local gschema summary + .mo, incl. the quoted column
+    name).  Shape: explicit turn on/off preferences task,
+    prefs dialog arrived (nested win counts), exactly one
+    maximal row key whose tokens are all in the task, and
+    pressable chk row(s) in the dialog whose core label
+    exactly equals a row label.  Duplicated pages repeat
+    the same row (Sysmon tabs each carry the column list):
+    same label + same state twins are one setting, flip
+    the first in tree order; differing states decline.
+    Already in the wanted state -> done (backend verify
+    still owns the verdict).  No pack rows -> decline, so
+    the no-pack condition is unchanged.
+    """
+    if not dialog_pages:
+        return None
+    want = _turn_want(task)
+    if want is None:
+        return None
+    best = []
+    for dp in dialog_pages:
+        for key_words, labels in _all_dialog_rows(dp):
+            score = _row_key_match(task, key_words)
+            if score is not None:
+                best.append((score, key_words, tuple(labels),
+                             core_label(getattr(
+                                 dp, "page_label", ""))))
+    if not best:
+        return None
+    top = max(b[0] for b in best)
+    best = [b for b in best if b[0] == top]
+    if len({b[1] for b in best}) != 1:
+        return None          # ambiguous key identification
+    key_words, labels = best[0][1], best[0][2]
+    # Set CW attribution: a backend-qualified key can only
+    # come from an explored (dconf-diff) row; name it so
+    # trajectory proves which identification fired.
+    _explored_kw = {
+        kw for dp in dialog_pages
+        for kw, _labs, _s, _k in
+        getattr(dp, "explored_rows", ()) or ()}
+    claim_pages = {b[3] for b in best if b[3]}
+    prefs = _prefs_dialog_windows(view, dialog_pages)
+    if not prefs:
+        return None
+    in_prefs = {n.id for w in prefs for n in w.walk()}
+    # Set BD sibling guard (BC LibPinyin): containment
+    # matched sibling row 'Show raw input of Double
+    # Pinyin' for key double-pinyin and flipped it.
+    # A node whose label is exactly another pack row's
+    # label belongs to that sibling key; never flip it
+    # via containment/bigram fallback for this key.
+    sibling_labels = {
+        core_label(lab).casefold()
+        for dp in dialog_pages
+        for kw, labs in _all_dialog_rows(dp)
+        if kw != key_words for lab in labs if lab}
+    label_set = {core_label(x).casefold() for x in labels if x}
+    # Set CK: identification attribution.  CJ show-map
+    # flipped via dialog-row but trajectory could not say
+    # whether aid or pack label identified it; track the
+    # path that produced cands and name it in the reason
+    # (trajectory now records rule_reason + accessible_id).
+    # Explored labels were observed live, so identification
+    # is exact-only: fuzzy fallbacks (aid/containment/
+    # token-subset/bigram) are disabled for explored keys
+    # -- bigram flipped リモートコントロール for the
+    # explored リモートログイン tab label in CW unit
+    # testing, exactly the wrong-row failure dconf-diff
+    # identity exists to prevent.
+    via = "explored-label" if key_words in _explored_kw \
+        else "label"
+    cands = [n for n in view.nodes(("chk",))
+             if n.id in in_prefs and view.pressable(n)
+             and not n.destructive
+             and core_label(n.label).casefold() in label_set]
+    # Set CG aid+label: exact-label twins in differing
+    # states used to decline; an aid carrying the key
+    # tokens picks the twin that is this setting.
+    if len({c.checked for c in cands}) > 1:
+        aid_cands = [c for c in cands
+                     if _aid_matches_key(c, key_words)]
+        if aid_cands and len({c.checked
+                              for c in aid_cands}) == 1:
+            cands = aid_cands
+            via = "aid-twin"
+    if not cands and key_words not in _explored_kw:
+        # Set CG aid+label: label differs from every pack
+        # label (ja row vs summary translation) but the
+        # AccessibleId names the key.  Unique aid match
+        # among pressable chk rows whose label is not a
+        # sibling key's exact label; a sibling key whose
+        # tokens also fit the aid makes it ambiguous.
+        sibling_keys = {
+            kw for dp in dialog_pages
+            for kw, _labs in _all_dialog_rows(dp)
+            if kw != key_words}
+        pool = [n for n in view.nodes(("chk",))
+                if n.id in in_prefs and view.pressable(n)
+                and not n.destructive and core_label(n.label)
+                and core_label(n.label).casefold()
+                not in sibling_labels
+                and _aid_matches_key(n, key_words)
+                and not any(_aid_matches_key(n, kw)
+                            for kw in sibling_keys)]
+        if len({(core_label(n.label).casefold(), n.checked)
+                for n in pool}) == 1:
+            cands = pool
+            via = "aid"
+    if not cands and key_words not in _explored_kw:
+        # Set AY: other apps' row labels carry a prefix/
+        # suffix around the summary label (or vice versa).
+        # Unique containment only; ambiguity declines.
+        pool = [n for n in view.nodes(("chk",))
+                if n.id in in_prefs and view.pressable(n)
+                and not n.destructive and core_label(n.label)
+                and core_label(n.label).casefold()
+                not in sibling_labels]
+        hits = [n for n in pool
+                if any(len(lab) >= 3 and (
+                    lab in core_label(n.label).casefold()
+                    or core_label(n.label).casefold() in lab)
+                    for lab in label_set)]
+        if len({core_label(n.label).casefold()
+                for n in hits}) == 1:
+            cands = hits
+            via = "containment"
+    if not cands and key_words not in _explored_kw:
+        # Set BL page-internal arrival: GtkNotebook setup
+        # dialogs carry every page's rows in one snapshot
+        # (inactive pages nested under their page tab), so
+        # the target row was already observed in BK -- but
+        # its .ui label is a symbol pair ("gn => ng",
+        # "g <=> k") or a shortened form ("Table Mode")
+        # while the pack label is the gschema summary
+        # ("Enable correct pinyin for gn and ng"), so exact
+        # and containment matching both declined and
+        # prefs-explore burned the run pressing noact page
+        # tabs.  Token-subset identification: a pressable
+        # chk whose >=2 content tokens all appear in a
+        # pack label for this key, and in no sibling key's
+        # labels, uniquely identifies the row.  Stopwords
+        # (of/in/the/for/and...) are dropped on both sides
+        # ("Show raw input of Double Pinyin" vs summary
+        # "...in the double pinyin auxiliary text").
+        # NB: "in"/"on"/"an" are content tokens here
+        # (fuzzy "in <=> ing" / "an <=> ang", correct
+        # "on => ong"), not stopwords.  Set BL: "an" as a
+        # stopword left "an <=> ang" with one token and
+        # that task alone failed pack 7/8.
+        _stop = {"of", "the", "for", "and", "to", "a",
+                 "etc"}
+
+        def _tokens(text):
+            return {t for t in re.findall(
+                r"[a-z0-9]+", text.casefold())
+                if t not in _stop}
+
+        _label_tokens = [_tokens(lab) for lab in label_set]
+        _sibling_tokens = [
+            _tokens(lab)
+            for dp in dialog_pages
+            for kw, labs in _all_dialog_rows(dp)
+            if kw != key_words for lab in labs if lab]
+        pool = [n for n in view.nodes(("chk",))
+                if n.id in in_prefs and view.pressable(n)
+                and not n.destructive and core_label(n.label)
+                and core_label(n.label).casefold()
+                not in sibling_labels]
+        hits = []
+        for n in pool:
+            nt = _tokens(core_label(n.label))
+            if len(nt) < 2:
+                continue
+            if not any(nt <= lt for lt in _label_tokens):
+                continue
+            if any(nt <= st for st in _sibling_tokens):
+                continue      # sibling key claims it too
+            hits.append(n)
+        if len({core_label(n.label).casefold()
+                for n in hits}) == 1:
+            cands = hits
+            via = "token-subset"
+    if not cands and key_words not in _explored_kw:
+        # Set BB: the .ui row label can differ from the
+        # gschema summary translation (太字テキストを明るく
+        # vs 太字に明るい色を使用) with neither containing
+        # the other.  Unique character-bigram overlap with
+        # a clear margin identifies the row; ties decline.
+        def _bigrams(s):
+            s = re.sub(r"\s+", "", s)
+            return {s[i:i + 2] for i in range(len(s) - 1)}
+        pool = [n for n in view.nodes(("chk",))
+                if n.id in in_prefs and view.pressable(n)
+                and not n.destructive and core_label(n.label)
+                and core_label(n.label).casefold()
+                not in sibling_labels
+                and not core_label(n.label).isascii()]
+        scored = []
+        for n in pool:
+            nb = _bigrams(core_label(n.label).casefold())
+            best_lab = max(
+                (len(nb & _bigrams(lab)) /
+                 max(1, min(len(nb), len(_bigrams(lab))))
+                 for lab in label_set
+                 if len(lab) >= 4 and not lab.isascii()),
+                default=0.0)
+            scored.append((best_lab, n))
+        scored.sort(key=lambda x: -x[0])
+        if scored and scored[0][0] >= 0.2 and (
+                len(scored) == 1
+                or scored[0][0] >= scored[1][0] + 0.15):
+            cands = [scored[0][1]]
+            via = "bigram"
+    if not cands:
+        # Set CU page-enable row: inside the claiming
+        # subpage the main enable switch is named after the
+        # page/tab, not the gschema summary (CS live:
+        # rdp enable = chk デスクトップ共有(D), aid
+        # suffixes, pack labels are summary translations;
+        # exact/containment/bigram/aid all decline, reveal
+        # churned 8x).  Shape: generic enable key, unique
+        # pressable chk in prefs whose core label equals a
+        # focused view-switcher btn / ancestor grp label,
+        # and the label belongs to no sibling key.
+        _enable_rows = sum(
+            1 for dp in dialog_pages
+            for kw, _labs in _all_dialog_rows(dp)
+            if set(re.findall(r"[a-z0-9]+", kw.casefold()))
+            <= {"enable", "enabled"})
+        if not cands and _enable_rows == 1 and set(re.findall(
+                r"[a-z0-9]+", key_words.casefold())) \
+                <= {"enable", "enabled"}:
+            # Duplicate enable rows (RDP+VNC on one page,
+            # identical task text) are indistinguishable:
+            # flipping the visible tab's switch could be
+            # the wrong backend.  Decline to model/verify.
+            _tab_labels = {
+                core_label(n.label).casefold()
+                for n in view.nodes(("btn",))
+                if n.id in in_prefs and n.focused
+                and core_label(n.label)}
+            _parents = {}
+            def _walk_parents(node, anc):
+                _parents[node.id] = anc
+                for c in node.children:
+                    _walk_parents(c, anc + (node,))
+            for w in view.snapshot.windows:
+                _walk_parents(w, ())
+            pool = []
+            for n in view.nodes(("chk",)):
+                if not (n.id in in_prefs
+                        and view.pressable(n)
+                        and not n.destructive
+                        and core_label(n.label)
+                        and core_label(n.label).casefold()
+                        not in sibling_labels
+                        and core_label(n.label).casefold()
+                        not in label_set):
+                    continue
+                anc_labels = {
+                    core_label(a.label).casefold()
+                    for a in _parents.get(n.id, ())
+                    if a.kind == "grp" and core_label(a.label)}
+                if core_label(n.label).casefold() in \
+                        (_tab_labels | anc_labels):
+                    pool.append(n)
+            if len({(core_label(n.label).casefold(),
+                     n.checked) for n in pool}) == 1:
+                cands = pool
+                via = "page-enable"
+        # Set BB btn-kind switch row: some AdwSwitchRows
+        # surface as a pressable list-item btn with no chk
+        # child in the snapshot.  Exact pack-label match
+        # only, pressed once via act (row activation
+        # toggles); checked state is unknown, so no
+        # already-satisfied done -- backend verify owns
+        # the verdict and history prevents a second flip.
+        # Set BH: plain button / toggle-button rows carry
+        # the same shape in GtkNotebook setup dialogs.
+        # Table cells are excluded: their activate action
+        # does not flip the row setting (Anthy probe --
+        # the toggle lives in the adjacent cell, now
+        # observed as chk via its toggle action), and
+        # page tabs / menu items are navigation, not rows.
+        btns = [n for n in view.nodes(("btn",))
+                if not cands
+                and n.id in in_prefs and view.pressable(n)
+                and not n.destructive
+                and n.role in ("list item", "button",
+                               "toggle button", "")
+                and core_label(n.label).casefold() in label_set
+                and core_label(n.label).casefold()
+                not in sibling_labels]
+        if len({core_label(n.label).casefold()
+                for n in btns}) == 1:
+            node = btns[0]
+            if any(h == f"act {node.id}" for h in history):
+                return None
+            return _hit(
+                "dialog-row",
+                [Action("act", view.snapshot.rev,
+                        target=node.id)],
+                f"pack row map: {key_words} is btn dialog "
+                f"row {node.label} via "
+                + ("explored-tab"
+                   if key_words in _explored_kw
+                   else "btn-label")
+                + (f" aid={node.accessible_id}"
+                   if getattr(node, "accessible_id", "")
+                   else ""), task, view)
+        # Set BX raw-only row: the pack page claiming the
+        # key is already the current page (window title or
+        # focused/checked page tab carries its label), yet
+        # no candidate row is in the pruned snapshot -- the
+        # row is below the fold / pruned (BW show-full-name
+        # funnel raw-only, dialog-row fired once, no flip).
+        # Declining handed the step to prefs-explore page
+        # presses, which walk AWAY from the claiming page.
+        # Reveal in place instead: scroll bar to max, then
+        # mid stop, then a bounded Tab walk (focus scrolls
+        # rows into view), each once per history.  When the
+        # claiming page is not current the row is simply on
+        # another page: decline to explore as before.
+        _titles = {core_label(w.label).casefold()
+                   for w in view.snapshot.walk()
+                   if w.kind == "win"}
+        _current = {core_label(n.label).casefold()
+                    for n in view.snapshot.walk()
+                    if n.focused or n.checked is True}
+        # Set CK raw-only reach: BX restricted reveal to
+        # Settings-panel claims, so CI negotiate-port
+        # (remote-desktop subpage, claim page not a panel)
+        # and CJ Text Editor pruned rows (claim page is a
+        # prefs sidebar page, not a Settings panel) never
+        # revealed.  Generalise: any claiming page that is
+        # current (title / focused / checked tab), or a
+        # Settings subpage we are already inside (back row
+        # present, pack claims the key).  The subpage-entry
+        # yield below still protects the BB Ptyxis walk:
+        # reveal only steals Tabs when no unvisited entry
+        # remains at this level, or we are already inside
+        # a subpage (bounded scroll/Tab, then decline).
+        if any(n.id in in_prefs
+               and core_label(n.label).casefold()
+               in label_set
+               for n in view.snapshot.walk()):
+            # Row label is observed but unactionable (BH
+            # table-cell btn): not raw-only, reveal Tabs
+            # would only churn.  Explore/model own it.
+            return None
+        _back_early = any(
+            n.id in in_prefs and view.pressable(n)
+            and core_label(n.label).casefold()
+            in ("戻る", "back")
+            for n in view.nodes(("btn",)))
+        if not cands and claim_pages and (
+                any(p.casefold() in _titles | _current
+                    # CJ pack page_label is "General" (whole
+                    # dialog, probe default): arrived prefs
+                    # dialog is the claiming page.
+                    or p.casefold() in ("general", "一般")
+                    for p in claim_pages)
+                or (_back_early
+                    and _settings_context(view))):
+            # Set BZ (BY seam): the row may live one subpage
+            # down (a11y beep rows under タイピング).  Reveal
+            # Tabs on the panel top never enter the subpage
+            # and preempt prefs-explore, whose page walk
+            # does.  Unvisited subpage list-item rows (not
+            # sidebar panels, not excluded furniture) hand
+            # the step to prefs-explore first; reveal resumes
+            # once they are visited.
+            _sidebar = {core_label(s).casefold()
+                        for s in _SETTINGS_SIDEBAR}
+            _pressed = {h.split()[1] for h in history
+                        if h.startswith(("act ", "chk "))
+                        and len(h.split()) > 1}
+            _subpages = [
+                n for n in view.nodes(("btn",))
+                if n.id in in_prefs and view.pressable(n)
+                and not n.destructive
+                and _subpage_entry_shape(n)
+                and 2 <= len(core_label(n.label)) <= 24
+                and not any(x in core_label(n.label).casefold()
+                            for x in _PREFS_EXPLORE_EXCLUDE)
+                and core_label(n.label)
+                and core_label(n.label).casefold()
+                not in _sidebar
+                and core_label(n.label).casefold()
+                not in _SIDEBAR_TAB_EXCLUDE
+                and n.id not in _pressed
+                and not n.focused and n.checked is not True]
+            # Set CA: yield unconditionally while subpage
+            # entries are unvisited -- BZ reveal scr/Tab ran
+            # 11 steps first (the no-Tab guard expired after
+            # the first Tab) and prefs-explore got one late
+            # turn.  Pressed entries leave _subpages, so
+            # reveal resumes once the walk is exhausted.
+            _back_present = any(
+                n.id in in_prefs and view.pressable(n)
+                and core_label(n.label).casefold()
+                in ("戻る", "back")
+                for n in view.nodes(("btn",)))
+            # Set CK: back present means we are INSIDE the
+            # subpage -- yielding there (BZ) made raw-only
+            # rows in a subpage unreachable forever.  Yield
+            # only at a level with unvisited entries and no
+            # back row (panel top / dialog top).
+            # Set CS: CQ host panel reached, entry row
+            # visible (often focused, which excluded it
+            # from _subpages and put the claim label in
+            # _current), yet dialog-row reveal scr/Tab
+            # outranked prefs-explore's rank-70 entry
+            # press for 8 steps.  A visible pressable
+            # entry row for the claiming subpage itself
+            # always yields, focused or not, back row or
+            # not: pressing it enters the claiming page,
+            # reveal on the host panel never does.  Once
+            # pressed (history) or inside (title is the
+            # claim page, entry gone) reveal resumes.
+            _claim_cf = {p.casefold() for p in claim_pages}
+            if any(n.id in in_prefs and view.pressable(n)
+                   and not n.destructive
+                   and core_label(n.label).casefold()
+                   in _claim_cf
+                   and core_label(n.label).casefold()
+                   not in {t.casefold() for t in _titles}
+                   and n.checked is not True
+                   and n.id not in _pressed
+                   for n in view.nodes(("btn", "lnk"))):
+                return None
+            if _subpages and not _back_present:
+                return None
+            if _back_present and not any(
+                    n.id in in_prefs and n.scroll_max > 0
+                    for n in view.nodes(("scr",))):
+                # Inside a subpage with nothing scrollable:
+                # row is not below a fold here -- this is
+                # the wrong subpage (CA 見る vs タイピング),
+                # prefs-explore return owns the step.
+                return None
+            rev = view.snapshot.rev
+            # Set CO reveal renumber: CN dialog-row churned
+            # 10x because bar ids renumber across snapshots
+            # and tried-amounts were keyed by bar id, so
+            # max/mid looked untried every snapshot.  Key
+            # tried amounts globally (amount values, not
+            # ids); a same-max second bar skipping reveal
+            # is the bounded cost, Tab still follows.
+            _scr_amounts = set()
+            _scr_count = 0
+            for h in history:
+                m = re.match(r"scr (\S+) =?(\d+)", h)
+                if m:
+                    _scr_amounts.add(int(m.group(2)))
+                    _scr_count += 1
+            bars = [n for n in view.nodes(("scr",))
+                    if n.id in in_prefs
+                    and (n.role == "scroll bar" or not n.label)
+                    and n.scroll_max > 0
+                    and view.eff.get(n.id)]
+            for bar in bars:
+                if _scr_count >= 4:
+                    break    # reveal budget spent; Tab next
+                tried = _scr_amounts
+                if bar.scroll_max not in tried:
+                    return _hit(
+                        "dialog-row",
+                        [Action("scr", rev, target=bar.id,
+                                amount=bar.scroll_max,
+                                absolute=True)],
+                        f"pack row {key_words} raw-only on "
+                        "current page; scroll to max to "
+                        "reveal it", task, view)
+                mid = bar.scroll_max // 2
+                if mid and mid not in tried:
+                    return _hit(
+                        "dialog-row",
+                        [Action("scr", rev, target=bar.id,
+                                amount=mid, absolute=True)],
+                        f"pack row {key_words} raw-only on "
+                        "current page; scroll mid stop to "
+                        "reveal it", task, view)
+            # Set CM reveal churn: CK show-grid fired
+            # dialog-row 14x (scr max, scr mid, 12 Tabs) on a
+            # row absent from the snapshot, eating the step
+            # budget explore/model needed.  When a scroll bar
+            # already revealed max+mid and the row is still
+            # absent, Tab focus-scroll is low-yield: cap at
+            # 6.  No bar -> Tab is the only reveal, keep 12.
+            _tab_cap = 6 if bars else 12
+            # Set CU: inside a subpage (back row) with
+            # pressable chk rows already observed, the row
+            # is either among them unidentified (CS enable
+            # shape) or below the fold scr already exposed;
+            # Tab focus-scroll only churns.  Cap at 0 and
+            # hand the step to explore/model.
+            if _back_present and any(
+                    n.id in in_prefs and view.pressable(n)
+                    and not n.destructive
+                    and core_label(n.label)
+                    for n in view.nodes(("chk",))):
+                _tab_cap = 0
+            if sum(1 for h in history
+                   if h == "key Tab") < _tab_cap:
+                return _hit(
+                    "dialog-row",
+                    [Action("key", rev, arg="Tab")],
+                    f"pack row {key_words} raw-only on "
+                    "current page; Tab walk scrolls rows "
+                    "into view", task, view)
+        if not cands:
+            return None      # row not on this page; explore
+    if len({(core_label(c.label).casefold(), c.checked)
+            for c in cands}) != 1:
+        # Differing labels can still be the same row via
+        # en/ja aliases; differing states cannot.
+        if len({c.checked for c in cands}) != 1:
+            return None
+        # Prefer the shortest exact label (column name over
+        # a long summary-shaped row).
+        cands.sort(key=lambda c: (len(core_label(c.label)), c.id))
+        cands = [c for c in cands
+                 if core_label(c.label).casefold()
+                 == core_label(cands[0].label).casefold()]
+    node = cands[0]
+    _via = f" via {via}" + (
+        f" aid={node.accessible_id}"
+        if getattr(node, "accessible_id", "") else "")
+    if node.checked is want:
+        return _done(task, view, "dialog-row",
+                     f"row {node.label} ({key_words}) already "
+                     f"{'on' if want else 'off'}{_via}")
+    if any(h in (f"chk {node.id} on", f"chk {node.id} off")
+           for h in history):
+        return None          # flipped once; verify/model owns
+    return _hit("dialog-row",
+                [Action("chk", view.snapshot.rev, target=node.id,
+                        arg="on" if want else "off")],
+                f"pack row map: {key_words} is dialog row "
+                f"{node.label}{_via}", task, view)
+
+
+_PREFS_PAGE_ROLES = ("page tab", "list item", "tree item")
+_PREFS_EXPLORE_EXCLUDE = (
+    "選択", "choose", "browse", "追加", "add", "開く", "open",
+    "検索", "search", "メニュー", "menu", "ヘルプ", "help",
+    "について", "about", "閉じる", "close", "戻る", "back",
+    "保存", "save", "適用", "apply", "キャンセル", "cancel",
+    "リセット", "reset", "デフォルト", "default", "ok",
+    "削除", "delete", "remove", "編集", "edit")
+
+
+_PREFS_EXPLORE_MAX_STEPS = 8
+
+
+def _subpage_entry_shape(n):
+    """True subpage-entry row vs content row (set CD).
+
+    CA live: カーソルの大きさ(C), a content (combo) row on
+    the a11y panel top, ranked equal to the タイピング(T)
+    subpage entry (both short focusable btn), was pressed
+    first, grab_focus refused, and -- errors not entering
+    history -- refired until the explore cap.  Structural
+    discrimination, no labels: a subpage entry is a plain
+    navigation row (list/tree item, or focusable btn with
+    n_actions=0, the AdwActionRow shape) carrying no value
+    and no embedded control; a content row carries a value
+    or wraps a chk/sel/scr/txt control, or is an actionable
+    plain button (combo/spin opener).
+    """
+    if n.kind != "btn" or n.value:
+        return False
+    if any(d is not n and d.kind in ("chk", "sel", "scr", "txt")
+           for d in n.walk()):
+        return False
+    if n.role in ("list item", "tree item"):
+        return True
+    return (n.role in ("", "button") and n.focusable
+            and n.n_actions == 0)
+
+
+def _prefs_explore_rule(task, view, history, rule_history=(),
+                        dialog_pages=()):
+    """Explore inside an arrived preferences dialog (post-AC).
+
+    AC measured arrival deterministic but the target toggle
+    sat on another prefs page/subpage or below the fold
+    (snippets / solaris / visual bell in 振る舞い): the model
+    then burned the budget.  General dialog shape, no app
+    names, one deterministic step per snapshot:
+      1. a real scroll bar in the prefs window not at max ->
+         scroll to max once per bar (below-fold reveal);
+      2. no scroll bar -> bounded Tab walk (focus scrolls
+         rows into view), <=3 Tabs per page visited;
+      3. press the first unvisited page button: toggle-button
+         chk currently off (Adw view switcher), unfocused
+         page-tab/list/tree btn (notebook/sidebar), else --
+         only when >=2 short plain btn rows form a page list --
+         the first unvisited row.  Visited = id in history
+         (atspi ids are path-based, stable across snapshots);
+      4. pages exhausted -> 戻る/back once per page pressed
+         (subpage return), else decline to the model.
+    Conservative: explicit turn on/off preferences task,
+    prefs dialog arrived with controls, target chk/sel not
+    visible (toggle-noun owns the visible case, earlier in
+    the chain), not GNOME Settings (its own panel rules),
+    destructive/commit/excluded labels never pressed, page
+    presses bounded at 6, and total prefs-explore steps
+    bounded at _PREFS_EXPLORE_MAX_STEPS (post-AE: per-kind
+    caps still let scroll+Tab+page+back sum to 18 of 20
+    steps; the cap is on the sum, counted exactly from
+    rule_history when the caller supplies it, else proxied
+    from explore-shaped history lines).
+    """
+    # Set BZ: a Settings panel+subpage walk (sidebar arrival
+    # already spent, subpage entries + in-subpage reveal)
+    # needs more than the generic dialog budget; pack-claimed
+    # Settings exploration caps at 14 of the 20 steps.
+    _explore_cap = 14 if (dialog_pages
+                          and _settings_context(view)) \
+        else _PREFS_EXPLORE_MAX_STEPS
+    if rule_history:
+        if sum(1 for r in rule_history
+               if r == "prefs-explore") >= _explore_cap:
+            return None
+    else:
+        proxy = sum(1 for h in history
+                    if h.startswith("scr ")
+                    or h == "key Tab")
+        proxy += max(0, sum(1 for h in history
+                            if h.startswith("chk ")
+                            and h.endswith(" on")) - 1)
+        proxy += max(0, sum(1 for h in history
+                            if h.startswith("act ")) - 1)
+        if proxy >= _PREFS_EXPLORE_MAX_STEPS:
+            return None
+    if not re.search(r"preference|settings|設定", task, re.I):
+        return None
+    if not re.search(r"\bturn (on|off)\b|\b(enable|disable)\b|"
+                     r"オン|オフ", task, re.I):
+        return None
+    # Post-AH: an app prefs dialog whose page buttons happen
+    # to read Appearance/Privacy/... tripped _settings_context
+    # (>=2 sidebar labels) and explore never ran (Web prefs).
+    # Settings panel/search rules run earlier in the chain;
+    # if they declined, bounded page exploration is still the
+    # safe fallback, so do not decline here.
+    # Set AT target-row reach: gtk-action dialogs often carry
+    # a qualified title (Web の設定 / System Monitor Preferences)
+    # that _prefs_arrived accepts by substring but exact-title
+    # matching here rejected, so explore never ran inside them.
+    # Set BP: a hinted dialog whose current page has no
+    # chk/sel rows yet (BO Typing Booster page 1) is still
+    # explorable when it carries >=2 sidebar page tabs --
+    # walking the tabs is how the rows get observed.
+    prefs = [w for w in _prefs_dialog_windows(
+                 view, dialog_pages)
+             if any(n.kind in ("chk", "sel")
+                    for n in w.walk())
+             or (dialog_pages
+                 and len(_sidebar_page_tabs(
+                     view, list(w.walk()))) >= 2)]
+    if not prefs:
+        return None
+    if len(view.snapshot.windows) == 1 and _settings_context(view):
+        # Sole 設定 window: GNOME Settings or a standalone
+        # prefs dialog are indistinguishable by title; the
+        # Settings panel/search rules (earlier) own the former,
+        # and exploring page buttons is still the safe shape
+        # for the latter.  Only explore when no Settings
+        # sidebar label is present.
+        labels = {core_label(n.label)
+                  for n in view.nodes(("btn", "lnk", "chk"))}
+        # Set AZ: Ptyxis 設定 dialog is the sole window and
+        # its 外観 page button is a Settings sidebar label,
+        # so explore declined inside the arrived dialog.
+        # A gtk-action seed firing, or a pack dialog-page
+        # label present as a page button, proves this is an
+        # app preferences dialog, not GNOME Settings.
+        proven_app_dialog = any(
+            h.startswith("native gtk-action:")
+            for h in history) or any(
+            core_label(dp.page_label) in labels
+            for dp in dialog_pages) or any(
+            h in core_label(w.label).casefold()
+            for w in prefs
+            for h in _pack_window_hints(dialog_pages))
+        if labels & set(_SETTINGS_SIDEBAR) \
+                and not proven_app_dialog:
+            return None
+    in_prefs = {n.id for w in prefs for n in w.walk()}
+    # Narrow visible-target decline (set AU: explore fired
+    # 0 times; a loose noun match on some row -- sync / col /
+    # visible / disable -- read as "target visible" while
+    # toggle-noun declined the same row as ambiguous or
+    # non-pressable, so neither rule owned the dialog).
+    # Decline only when toggle-noun/sel handling can actually
+    # own it: a unique pressable matching chk (or same-name
+    # same-state twins), or a unique matching sel.
+    _vis_chk = [n for n in view.nodes(("chk",))
+                if n.id in in_prefs and view.pressable(n)
+                and not n.destructive
+                and _label_matches_task(n, task, specific=True)]
+    if len(_vis_chk) == 1 or (len(_vis_chk) > 1 and len(
+            {(core_label(c.label).casefold(), c.checked)
+             for c in _vis_chk}) == 1):
+        return None    # visible; toggle-noun owns it
+    _vis_sel = [n for n in view.nodes(("sel",))
+                if n.id in in_prefs and view.eff.get(n.id)
+                and _label_matches_task(n, task, specific=True)]
+    if len(_vis_sel) == 1 and not _vis_chk:
+        return None    # visible sel; sel/desired owns it
+    rev = view.snapshot.rev
+    pressed = set()
+    scrolled = set()
+    scroll_amounts = {}
+    backs = 0
+    for h in history:
+        m = re.match(r"(?:act|chk) (\S+)", h)
+        if m:
+            pressed.add(m.group(1))
+        m = re.match(r"scr (\S+) =?(\d+)", h)
+        if m:
+            scrolled.add(m.group(1))
+            scroll_amounts.setdefault(m.group(1), set()).add(
+                int(m.group(2)))
+    tabs = sum(1 for h in history if h == "key Tab")
+    # 1. below-fold scroll
+    # Unlabelled scr in a prefs dialog is its scroll bar
+    # (labelled scr = slider, never scroll that: it is a
+    # value control).  Role alone missed live bars.
+    def _is_bar(n):
+        return n.role == "scroll bar" or not n.label
+    bars = [n for n in view.nodes(("scr",))
+            if n.id in in_prefs and _is_bar(n)
+            and n.scroll_max > n.scroll
+            and view.eff.get(n.id)]
+    _sidebar_cf0 = {core_label(x).casefold()
+                    for x in _SETTINGS_SIDEBAR}
+    # Set CS: claiming subpage entry row, focused or not.
+    _claim_cf0 = {
+        core_label(dp.page_label).casefold()
+        for dp in dialog_pages
+        if core_label(dp.page_label)
+        and any(_row_key_match(task, kw) is not None
+                for kw, _labs in _all_dialog_rows(dp))}
+    _claim_entry = any(
+        n.kind in ("btn", "lnk") and n.id in in_prefs
+        and view.pressable(n) and not n.destructive
+        and core_label(n.label).casefold() in _claim_cf0
+        and n.checked is not True
+        and n.id not in pressed
+        for n in view.snapshot.walk())
+    _visible_subpage = _claim_entry or any(
+        n.kind == "btn" and n.id in in_prefs
+        and view.pressable(n) and not n.destructive
+        and _subpage_entry_shape(n)
+        and 2 <= len(core_label(n.label)) <= 24
+        and core_label(n.label).casefold() not in _sidebar_cf0
+        and core_label(n.label).casefold()
+        not in _SIDEBAR_TAB_EXCLUDE
+        and not any(x in core_label(n.label).casefold()
+                    for x in _PREFS_EXPLORE_EXCLUDE)
+        and n.id not in pressed and not n.focused
+        and n.checked is not True
+        for n in view.snapshot.walk())
+    _all_scr_amounts = set().union(
+        *scroll_amounts.values()) if scroll_amounts else set()
+    for bar in bars:
+        if _visible_subpage and dialog_pages \
+                and _settings_context(view):
+            break
+        # Set CO: bar ids renumber; an amount already
+        # scrolled to (any id) counts as tried.
+        if bar.id not in scrolled \
+                and bar.scroll_max not in _all_scr_amounts:
+            return _hit(
+                "prefs-explore",
+                [Action("scr", rev, target=bar.id,
+                        amount=bar.scroll_max, absolute=True)],
+                "target toggle below fold in preferences "
+                "dialog; scroll bar to max to reveal it",
+                task, view)
+    # page candidates
+    def usable_page(n):
+        # Set BB: the dialog search toggle (検索, toggle
+        # button) is tier1 by role but is not a page;
+        # pressing it opened the shortcut/search surface
+        # and burned the explore budget (BA 5/7 tasks).
+        core = core_label(n.label).casefold()
+        return (n.id in in_prefs and view.pressable(n)
+                and not n.destructive and n.label
+                and core not in ("検索", "search", "メニュー",
+                                 "menu", "ヘルプ", "help")
+                and not _label_matches_task(n, task,
+                                            specific=True))
+    tier1 = [n for n in view.nodes(("chk",))
+             if usable_page(n) and n.role == "toggle button"]
+    # GtkNotebook page tabs often report n_actions=0 and
+    # non-focusable, so pressable() drops them and the
+    # dialog interior (inactive pages, pruned invisible)
+    # is never observed.  A labelled enabled page tab in
+    # an arrived dialog is a page candidate regardless;
+    # live act falls back to focus+Enter.
+    # Set BL: some notebook dialogs nest every page's
+    # content under its tab in one snapshot (LibPinyin:
+    # 121 lines, all pages observed, inactive-page chk
+    # rows pressable and flippable -- BI/BJ dialog-row).
+    # Pressing such a tab reveals nothing and live act
+    # errors (grab_focus refused, noact tab); three in a
+    # row aborted BK runs before the model decoded.
+    # A page tab whose descendant chk/sel controls are
+    # already observed pressable is page-internal arrival
+    # already done: not an explore candidate.  Tabs with
+    # no observed controls (inactive page pruned) stay.
+    def _page_observed(n):
+        # BL: Shortcuts/About pages carry only btn
+        # descendants, so chk/sel-only still pressed those
+        # two tabs into grab_focus errors.  Any observed
+        # pressable descendant control means the page
+        # content is already in the snapshot.
+        return n.role == "page tab" and any(
+            d is not n and d.kind in ("chk", "sel", "btn")
+            and view.pressable(d) for d in n.walk())
+    tier1 += [n for n in view.nodes(("btn",))
+              if not _page_observed(n)
+              if n.id in in_prefs and n.label
+              and not n.destructive
+              and view.eff.get(n.id)
+              and n.role in _PREFS_PAGE_ROLES
+              and core_label(n.label).casefold() not in
+              ("検索", "search", "メニュー", "menu",
+               "ヘルプ", "help")
+              and not _label_matches_task(n, task,
+                                          specific=True)]
+    candidates = tier1
+    # Set CA subpage entry priority: live Settings subpage
+    # rows (タイピング(T)/見る(S)) are focusable btn with
+    # role "" -- not page-tab/list-item -- so they were
+    # candidates only when tier1 was empty, and a chk
+    # toggle button on the panel top always won the one
+    # prefs-explore turn BZ got.  Short focusable btn rows
+    # join the candidate list alongside tier1; ranking
+    # below puts unvisited subpage entries first in a
+    # Settings/pack-claimed context.
+    _known_ids = {c.id for c in candidates}
+    rows = []
+    for n in view.nodes(("btn",)):
+        if n.id in _known_ids or not usable_page(n):
+            continue
+        if n.role not in ("", "button"):
+            continue
+        core = core_label(n.label)
+        if not (2 <= len(core) <= 24):
+            continue
+        if any(x in core.casefold()
+               for x in _PREFS_EXPLORE_EXCLUDE):
+            continue
+        rows.append(n)
+    if len(rows) >= 2 or (rows and _settings_context(view)):
+        candidates = candidates + rows
+    page_presses = sum(1 for c in candidates
+                       if c.id in pressed)
+    # AD live: page-toggle ids renumber per page, so the
+    # candidate-count bound reset and exploration burned all
+    # 20 steps (Ptyxis: 7 page presses + 6 Tabs).  Bound by
+    # history totals instead: page presses are chk-on/act,
+    # arrival spends ~2, so cap chk-on at 7 and Tabs at 6.
+    chk_on = sum(1 for h in history
+                 if h.startswith("chk ") and h.endswith(" on"))
+    if not rule_history:
+        # No exact rule history: proxy from chk-on total.
+        # With rule_history, menu/model chk-ons must not
+        # exhaust the page-press budget before explore
+        # gets its first turn (set AV).
+        page_presses = max(page_presses, chk_on - 1)
+    unvisited = [c for c in candidates
+                 if c.id not in pressed
+                 and (not c.focused
+                      # Set CS: focused claiming entry is
+                      # not the current page; press it.
+                      or core_label(c.label).casefold()
+                      in _claim_cf0)
+                 and c.checked is not True]
+    # Explore forward from the current page: the initial
+    # page was never pressed (it was current at arrival), so
+    # plain order would revisit it before later pages.
+    cur = next((i for i, c in enumerate(candidates)
+                if c.focused or c.checked is True), -1)
+    if cur >= 0:
+        order = {c.id: (i - cur) % len(candidates)
+                 for i, c in enumerate(candidates)}
+        unvisited.sort(key=lambda c: order[c.id])
+    # Dialog page transition (set AU): pack dialog_pages from
+    # local gschema/po entry+negative map rank unvisited
+    # pages -- entry overlap first, negative pages (target
+    # known not there) last/skipped while alternatives exist.
+    if dialog_pages and unvisited:
+        from .gschema_map import page_rank
+        by_label = {}
+        for dp in dialog_pages:
+            by_label.setdefault(
+                core_label(dp.page_label).casefold(), dp)
+
+        # Set BB subpage entry: the pack row map identifies
+        # the target on a page that is already current
+        # (focused page tab), but the row itself lives one
+        # level down (Ptyxis profile list -> profile.edit
+        # subpage).  List-item rows on the current page are
+        # the subpage entries; rank the first unvisited
+        # one above other pages.  Add/create rows excluded.
+        _cur_labels = {core_label(c.label).casefold()
+                       for c in candidates
+                       if c.focused or c.checked is True}
+        _target_page_current = any(
+            core_label(dp.page_label).casefold() in _cur_labels
+            and any(_row_key_match(task, kw) is not None
+                    for kw, _labels in _all_dialog_rows(dp))
+            for dp in dialog_pages)
+
+        # Set BP sidebar walk: the pack page_label is a
+        # schema grouping (TypingBooster), not a sidebar
+        # tab label (オプション/外見), so by_label misses
+        # every tab.  When the pack row/entry map claims
+        # the task target at all, sidebar page tabs are
+        # the walk order (forward from current, stable);
+        # a tab whose label is a known page_label still
+        # outranks via page_rank below.
+        _pack_claims_task = any(
+            _row_key_match(task, kw) is not None
+            for dp in dialog_pages
+            for kw, _labs in _all_dialog_rows(dp)) or any(
+            page_rank(task, dp.page_label, dp.entries,
+                      dp.negatives) > 0
+            for dp in dialog_pages)
+
+        _sidebar_labels = {core_label(x).casefold()
+                           for x in _SETTINGS_SIDEBAR}
+        # Only a pack page that IS a GNOME Settings panel
+        # gets subpage-entry priority; an app dialog pack
+        # (Ptyxis プロファイル page) keeps page_label
+        # ranking over its content rows (set AZ).
+        _panel_labels = {core_label(x).casefold()
+                         for _pid, _ja, _en, _t
+                         in _SETTINGS_PANELS
+                         for x in (_pid, _ja, _en)}
+        _settings_pack_claim = any(
+            core_label(dp.page_label).casefold()
+            in _panel_labels
+            and any(_row_key_match(task, kw) is not None
+                    for kw, _labs in _all_dialog_rows(dp))
+            for dp in dialog_pages)
+
+        # Set CM subpage arrival: CK negotiate-port pack
+        # claims page リモートデスクトップ, a subpage of
+        # システム, not a sidebar panel.  _settings_pack_claim
+        # was False, sidebar panels ranked -20 and were
+        # filtered out, so explore pressed power-profile
+        # content rows on the leftover 電源 panel and never
+        # walked the sidebar to the panel holding the entry.
+        # A claiming page that is not a panel: its entry row
+        # (when visible) outranks everything; until the entry
+        # is visible, sidebar panels are the walk (searching
+        # each panel for the entry) and content rows sink.
+        _claim_pages = {
+            core_label(dp.page_label).casefold()
+            for dp in dialog_pages
+            if core_label(dp.page_label)
+            and any(_row_key_match(task, kw) is not None
+                    for kw, _labs in _all_dialog_rows(dp))}
+        _subpage_claim = bool(_claim_pages) and not (
+            _claim_pages & _panel_labels) \
+            and _settings_context(view)
+        _entry_visible = any(
+            core_label(c.label).casefold() in _claim_pages
+            for c in unvisited)
+
+        def _rank(c):
+            core = core_label(c.label).casefold()
+            if _subpage_claim and core in _claim_pages:
+                return 70
+            if _subpage_claim and not _entry_visible:
+                _hosts = {
+                    core_label(x).casefold()
+                    for cp in _claim_pages
+                    for x in (_SUBPAGE_HOST.get(cp) or ())[1:]}
+                if core in _hosts:
+                    return 65
+                if core in _sidebar_labels:
+                    return 40
+                if c.kind == "btn" \
+                        and not _subpage_entry_shape(c):
+                    return -10
+            # Set CA: an unvisited subpage entry row (btn,
+            # not a sidebar panel, not a known page label)
+            # outranks chk toggle buttons and sidebar
+            # panels when the pack claims the task in a
+            # Settings context or on the current page --
+            # the target row lives one level down, and
+            # pressing a panel-top chk / walking to another
+            # panel never reaches it.
+            if c.kind == "btn" and core not in by_label \
+                    and core not in _sidebar_labels \
+                    and c.role in ("list item", "tree item",
+                                   "", "button") \
+                    and (_target_page_current
+                         or _settings_pack_claim):
+                if any(x in core for x in
+                       ("追加", "add", "削除", "delete",
+                        "remove", "新規", "new")):
+                    return -50
+                # Set CD: only a true navigation row gets
+                # subpage priority; a content row (value /
+                # embedded control / actionable button, CA
+                # カーソルの大きさ) ranks below known pages
+                # so the walk enters subpages first and only
+                # presses content when nothing else remains.
+                return 60 if _subpage_entry_shape(c) else 5
+            if core in _sidebar_labels and _pack_claims_task:
+                return -20
+            if c.role == "list item" and _target_page_current:
+                if any(x in core for x in
+                       ("追加", "add", "削除", "delete",
+                        "remove", "新規", "new")):
+                    return -50
+                if core not in by_label:
+                    return 50
+            dp = by_label.get(core_label(c.label).casefold())
+            if dp is None:
+                if _pack_claims_task and \
+                        c.role in _SIDEBAR_TAB_ROLES:
+                    return 5
+                return 0
+            # Set AZ: a candidate whose label is a known
+            # dialog page (プロファイル) outranks same-dialog
+            # content rows (palette/font buttons) even when
+            # entry overlap is zero; negative pages still sink.
+            return 10 + page_rank(task, dp.page_label,
+                                  dp.entries, dp.negatives)
+        ranked = sorted(unvisited, key=lambda c: -_rank(c))
+        if _rank(ranked[0]) > 0 or _rank(ranked[-1]) < 0:
+            unvisited = [c for c in ranked if _rank(c) >= 0] \
+                or ranked
+        # Set CO sidebar scroll: CM walk exhausted the ~5
+        # visible sidebar panels, システム below the fold,
+        # then fell back to content rows.  Subpage claim,
+        # entry absent, no unvisited sidebar panel left:
+        # scroll a bar to max once (amount-keyed, renumber
+        # safe) to reveal below-fold sidebar panels before
+        # pressing content.  Search jump (settings rule)
+        # runs earlier; this is the in-explore fallback.
+        if _subpage_claim and not _entry_visible and not any(
+                core_label(c.label).casefold()
+                in _sidebar_labels for c in unvisited):
+            _amounts = set().union(
+                *scroll_amounts.values()) \
+                if scroll_amounts else set()
+            for bar in view.nodes(("scr",)):
+                if bar.id in in_prefs and _is_bar(bar) \
+                        and bar.scroll_max > 0 \
+                        and view.eff.get(bar.id) \
+                        and bar.scroll_max not in _amounts:
+                    return _hit(
+                        "prefs-explore",
+                        [Action("scr", rev, target=bar.id,
+                                amount=bar.scroll_max,
+                                absolute=True)],
+                        "subpage entry below sidebar fold; "
+                        "scroll to max to reveal sidebar "
+                        "panels", task, view)
+    # 1b. Below-fold mid-stop reveal (set BD, BC Chewing
+    # vertical-lookup-table on_screen but pruned): scroll-
+    # to-max jumps past middle rows, which stay pruned.
+    # When the bar already hit max, no pack-ranked page
+    # claims the target, and the mid stop is untried,
+    # scroll to the middle once so middle rows enter the
+    # snapshot pressable.  Bounded by history amounts.
+    _positive_page = False
+    if dialog_pages and unvisited:
+        from .gschema_map import page_rank as _pr
+        _by = {core_label(dp.page_label).casefold(): dp
+               for dp in dialog_pages}
+        _positive_page = any(
+            (dp := _by.get(core_label(c.label).casefold()))
+            is not None and _pr(task, dp.page_label,
+                                dp.entries, dp.negatives) > 0
+            for c in unvisited)
+    _row_known = any(
+        _row_key_match(task, kw) is not None
+        for dp in dialog_pages
+        for kw, _labs in _all_dialog_rows(dp))
+    if _row_known and not _positive_page:
+        for bar in view.nodes(("scr",)):
+            if bar.id not in in_prefs or not _is_bar(bar) \
+                    or bar.scroll_max < 2 \
+                    or not view.eff.get(bar.id):
+                continue
+            mid = bar.scroll_max // 2
+            # Set CO: amounts global across renumbered ids.
+            tried = set().union(
+                *scroll_amounts.values()) \
+                if scroll_amounts else set()
+            if bar.scroll_max in tried and mid not in tried \
+                    and bar.scroll >= bar.scroll_max:
+                return _hit(
+                    "prefs-explore",
+                    [Action("scr", rev, target=bar.id,
+                            amount=mid, absolute=True)],
+                    "target row may sit mid-scroll pruned "
+                    "past by scroll-to-max; reveal mid stop",
+                    task, view)
+    # 1c. Set CA subpage return: inside a subpage (back
+    # row present, a page entry was pressed, target row
+    # still not visible -- visible case declined above)
+    # with no unvisited btn entry deeper, go back to walk
+    # the next subpage instead of Tab/chk-pressing rows
+    # of the wrong subpage.  Bounded by backs < presses.
+    _back = [n for n in view.nodes(("btn",))
+             if n.id in in_prefs and view.pressable(n)
+             and core_label(n.label).casefold()
+             in ("戻る", "back")]
+    _backs = sum(1 for h in history
+                 if _back and h == f"act {_back[0].id}")
+    _sidebar_cf = {core_label(x).casefold()
+                   for x in _SETTINGS_SIDEBAR}
+    # A back press that did not navigate (same snapshot,
+    # no new entry pressed since) must not repeat; a new
+    # subpage entry after the last back re-arms it.
+    _entry_after_back = True
+    if _back and f"act {_back[0].id}" in history:
+        _last = len(history) - 1 - history[::-1].index(
+            f"act {_back[0].id}")
+        _entry_after_back = any(
+            h.startswith("act ")
+            and h != f"act {_back[0].id}"
+            for h in history[_last + 1:])
+    if _back and pressed and _backs < len(pressed) \
+            and _entry_after_back \
+            and not any(c.kind == "btn"
+                        and core_label(c.label).casefold()
+                        not in _sidebar_cf
+                        for c in unvisited):
+        return _hit("prefs-explore",
+                    [_press_action(view, _back[0])],
+                    "target row not in this subpage; go back "
+                    "to walk the next subpage entry",
+                    task, view)
+    # 2a. Notebook interior first: unvisited page tabs
+    # reveal whole inactive pages; Tab walk before them
+    # burned the explore budget inside page 1 (set BD).
+    # Set BP: same for a sidebar walk with no observed
+    # rows -- Tab-walking page 1 reveals nothing.
+    if unvisited and page_presses < 6 and (
+            any(c.role in _PREFS_PAGE_ROLES
+                or (c.kind == "btn" and dialog_pages
+                    and _settings_context(view))
+                for c in unvisited)
+            or not any(n.kind in ("chk", "sel")
+                       and n.id in in_prefs
+                       for n in view.snapshot.walk())):
+        pick = unvisited[0]
+        return _hit("prefs-explore",
+                    [_press_action(view, pick)],
+                    f"target toggle not on this preferences "
+                    f"page; explore page {pick.label}",
+                    task, view)
+    # 2. Tab walk when no scroll bar can reveal below-fold
+    # (a bar already at max means this page was scrolled;
+    # page exploration owns the next step, not more Tabs)
+    has_bar = any(n.id in in_prefs and _is_bar(n)
+                  for n in view.nodes(("scr",)))
+    if not has_bar and tabs < 3 * (page_presses + 1) \
+            and tabs < 6:
+        return _hit("prefs-explore",
+                    [Action("key", rev, arg="Tab")],
+                    "target toggle absent in preferences "
+                    "dialog; Tab walk scrolls rows into view",
+                    task, view)
+    # 3. next page
+    if unvisited and page_presses < 6:
+        pick = unvisited[0]
+        return _hit("prefs-explore",
+                    [_press_action(view, pick)],
+                    f"target toggle not on this preferences "
+                    f"page; explore page {pick.label}",
+                    task, view)
+    # 4. subpage return
+    back = [n for n in view.nodes(("btn",))
+            if n.id in in_prefs and view.pressable(n)
+            and core_label(n.label).casefold()
+            in ("戻る", "back")]
+    backs = sum(1 for h in history
+                if back and h == f"act {back[0].id}")
+    _entry_after = True
+    if back and f"act {back[0].id}" in history:
+        _last = len(history) - 1 - history[::-1].index(
+            f"act {back[0].id}")
+        _entry_after = any(
+            h.startswith("act ")
+            and h != f"act {back[0].id}"
+            for h in history[_last + 1:])
+    if back and backs < len(pressed) and pressed \
+            and _entry_after:
+        return _hit("prefs-explore",
+                    [_press_action(view, back[0])],
+                    "preferences subpage exhausted; go back "
+                    "to explore the next page", task, view)
+    return None
+
+
+def _hidden_files_rule(task, view, history):
+    """Show-hidden-files shape: Ctrl+H in file managers.
+
+    Post-AB Nautilus: generic-menu-open cycled folder/view/
+    main menus and the 隠しファイル toggle inside the view
+    menu was never observed.  Ctrl+H is the file-manager
+    convention; fire once for an explicit show/turn-on hidden
+    files task when no hidden toggle is visible (toggle-noun
+    owns the visible case, earlier in the chain).
+    """
+    if not re.search(r"hidden files|隠しファイル", task, re.I):
+        return None
+    if not re.search(r"\b(show|turn on|enable)\b|表示|オン",
+                     task, re.I):
+        return None
+    if any(h.startswith("key ctrl+h") for h in history):
+        return None
+    return _hit("hidden-files-shortcut",
+                [Action("key", view.snapshot.rev,
+                        arg="ctrl+h")],
+                "file-manager Ctrl+H shows hidden files",
+                task, view)
+
+
+def _sel_value_rule(task, view, history):
+    """Set a named combo to a named value (post-AB Maps).
+
+    "Set the measurement system to metric": the sel is
+    visible in the arrived preferences dialog but its options
+    are not in the tree (value ""), so desired-rule cannot
+    ground it and the model typed into search instead.  A
+    unique sel whose label matches the task nouns plus an
+    explicit "to <value>" literal determines the sel verb;
+    live execution type-aheads the ja lexicon form.
+    """
+    m = re.search(r"\bset\s+(?:the\s+)?(.+?)\s+to\s+"
+                  r"['\"]?([\w][\w-]*)(?:\s+in\b|\s*\.?$)",
+                  task.strip(), re.I)
+    if not m:
+        return None
+    value = m.group(2).strip()
+    sels = [n for n in view.nodes(("sel",))
+            if view.eff.get(n.id) and not n.readonly
+            and _label_matches_task(n, task, specific=True)]
+    if len(sels) != 1:
+        return None
+    node = sels[0]
+    if any(h.startswith(f"sel {node.id} ") for h in history):
+        return None
+    arg = value
+    for en, labels in _LEXICON.items():
+        if en == value.casefold():
+            arg = labels[0]
+            break
+    if (node.value or "").casefold() in (
+            value.casefold(), arg.casefold()):
+        return None
+    return _hit("sel-value",
+                [Action("sel", view.snapshot.rev,
+                        target=node.id, arg=arg)],
+                f"set {node.label} to {arg}", task, view)
+
+
+# Value-control family (sets DM/DN: 0/8,0/8 -> 0/8,1/8;
+# dynabook probe 2026-12-19).  Enum/numeric/slider rows do
+# not share the bool-row shape: the combo row label is a
+# generic noun (文字 = indent character, aid
+# character_row), the cursor-size value is a radio page
+# (標準/中/大/特大/最大 = 24/32/48/64/96) behind an entry
+# row, Files viewer/sort live in the main window (mode
+# button label = target mode; sort items in the view-
+# options menu), and tab-width/line-height/mag-factor have
+# no observed GUI row at all (prefs + document-properties
+# + 拡大 subpage raw trees checked) -- those decline here
+# and stay an honest wall, never a guessed native set.
+_VALUE_FIELDS = (
+    # (field regex, kind, {value: ja option label})
+    (r"indent style", "sel",
+     {"space": "スペース", "tab": "タブ"}),
+    (r"week start day|first day of the week", "sel",
+     {"monday": "月曜日", "sunday": "日曜日"}),
+    (r"cursor size", "radio",
+     {"24": "標準", "32": "中", "48": "大",
+      "64": "特大", "96": "最大"}),
+    (r"default folder viewer", "mode-btn",
+     {"icon-view": "グリッド表示", "list-view": "一覧表示"}),
+    (r"default sort order", "sort-menu",
+     {"name": "A-Z", "size": "サイズ"}),
+    (r"tab width", "spin", {}),
+    (r"line height", "spin", {}),
+    (r"magnifier zoom factor|magnification factor",
+     "slider", {}),
+    # Set DW (DU/DV fresh value keys, dynabook probe
+    # 2026-12-19): segmented radio pairs in a row/menu --
+    # clock-format 時刻形式 row (24時制/午前・午後),
+    # Files 項目を開く操作 row (シングル/ダブルクリック),
+    # editor main-menu style segment (明るい/暗いスタイル
+    # + システムのスタイルに従う sibling; NOT in prefs),
+    # Weather main-menu 温度の単位 radio items (摂氏/華氏;
+    # the menu toggle itself is unnamed).  Thumbnails and
+    # angle-units are AdwComboRow sels (サムネイルを表示
+    # options このデバイスのみ/すべてのファイル/しない;
+    # 角度の単位 options ラジアン/度/グラジアン, popover
+    # items unnamed -- live readback cycle owns that).
+    # color-scheme prefer-light has NO GUI row (Appearance
+    # offers デフォルト='default' / ダーク='prefer-dark'
+    # only) and declines; text-scaling stays native.
+    (r"clock format", "radio-pair",
+     {"12h": "午前 午後", "24h": "24時制"}),
+    (r"click policy", "radio-pair",
+     {"single": "シングルクリック",
+      "double": "ダブルクリック"}),
+    (r"show image thumbnails", "sel",
+     {"never": "しない", "always": "すべてのファイル"}),
+    (r"style variant", "menu-radio",
+     {"dark": "暗いスタイル", "light": "明るいスタイル"}),
+    (r"temperature unit", "menu-radio",
+     {"fahrenheit": "華氏", "centigrade": "摂氏"}),
+    (r"angle units", "sel",
+     {"radians": "ラジアン", "degrees": "度"}),
+    # Set EA/EB (DY/DZ slider shape, dynabook probe
+    # 2026-12-19): slider rows are scr role=slider with a
+    # stable AccessibleId; mouse/touchpad share the label
+    # ポインターの速さ and differ only by aid + view-
+    # switcher tab, night-light temperature slider is
+    # unlabelled (aid scale_color_temperature, range
+    # 1700-4700) behind the 夜間モード entry, cursor
+    # blink slider 点滅速度 (aid blink_time_scale) holds
+    # the NEGATIVE of cursor-blink-time (-2500..-100)
+    # behind the a11y タイピング entry.  idle-delay is
+    # the 画面が暗くなるまでの時間 combo (aid
+    # blank_screen_delay_row) on the power 省電力 tab.
+    # keyboard delay/repeat-interval and sleep-inactive-
+    # ac-timeout have no GUI row in this build (keyboard
+    # panel + a11y typing page + power saving tab raw
+    # trees checked) -- honest decline, no native guess.
+    (r"mouse speed", "slider-row", {}),
+    (r"touchpad speed", "slider-row", {}),
+    (r"night light temperature", "slider-row", {}),
+    (r"cursor blink time", "slider-row", {}),
+    (r"idle delay", "idle-sel", {}),
+    (r"keyboard repeat delay|keyboard delay",
+     "gui-less", {}),
+    (r"keyboard repeat interval", "gui-less", {}),
+    (r"sleep inactive ac timeout", "gui-less", {}),
+    # Set EE/EF (EC/ED string shape, dynabook probe
+    # 2026-12-19): Settings has no font-name / gtk-theme /
+    # icon-theme / cursor-theme row in this build
+    # (background=外観 panel style+accent+wallpaper grid,
+    # a11y seeing page text-size/cursor-size only, privacy
+    # screen-lock page has no picture row) -- GUI-less,
+    # honest decline, no native guess.  Desktop background
+    # picture-uri has a wallpaper grid (chk toggles named
+    # by wallpaper, n_actions=0); the f45 entries set
+    # picture-uri=day (night is picture-uri-dark), so the
+    # day value is grid-pressable and the night value has
+    # no GUI row that sets picture-uri itself.
+    (r"interface font name|monospace font name|"
+     r"document font name|gtk theme|icon theme|"
+     r"cursor theme|screensaver picture uri",
+     "gui-less", {}),
+    (r"desktop background picture uri", "bg-grid", {}),
+)
+# field -> (slider aid, row labels, sign, arrival btn
+# labels, arrival aid).  Arrival fires only when the
+# entry/tab itself is observed pressable; panel arrival
+# (settings-panel rule, later in the chain) owns getting
+# to the host panel first.
+_VALUE_SLIDERS = {
+    "mouse speed": ("mouse_speed_scale",
+                    ("ポインターの速さ", "pointer speed"),
+                    1.0, ("マウス", "mouse"), None),
+    "touchpad speed": ("touchpad_speed_scale",
+                       ("ポインターの速さ",
+                        "pointer speed"),
+                       1.0, ("タッチパッド", "touchpad"),
+                       None),
+    "night light temperature": (
+        "scale_color_temperature", ("色温度",),
+        1.0, ("夜間モード", "night light"),
+        "night_light_row"),
+    "cursor blink time": (
+        "blink_time_scale", ("点滅速度", "blink speed"),
+        -1.0, ("タイピング", "typing"), "typing_row"),
+}
+_VALUE_SEL_LABELS = {
+    "indent style": ("文字", "character"),
+    "week start day": ("週の始まりの曜日",
+                       "first day of the week"),
+    "first day of the week": ("週の始まりの曜日",
+                              "first day of the week"),
+    "show image thumbnails": ("サムネイルを表示",
+                              "show thumbnails"),
+    "angle units": ("角度の単位", "angle units"),
+}
+# menu-radio arrival shapes: (sibling proof labels,
+# arrival kind).  Style segment sits in the editor main
+# menu; temperature items sit in Weather's unnamed menu.
+_VALUE_MENU_RADIO = {
+    "style variant": (("システムのスタイルに従う",),
+                      "main-menu"),
+    "temperature unit": (("温度の単位",), "unnamed-menu"),
+}
+_VALUE_SPIN_LABELS = {
+    "tab width": ("タブの幅", "tab width"),
+    "line height": ("行の高さ", "line height"),
+}
+
+
+def _value_control_rule(task, view, history):
+    """Set an enum/radio/mode/sort/spin/slider value row.
+
+    Only the exact "Set the <field> to <value> in the
+    <app> preferences." shape, only when the value row
+    itself is observed (or, for cursor-size, its entry
+    row / radio page), and each target fires once --
+    backend verification owns done, so a wrong press
+    cannot false-succeed.
+    """
+    m = re.search(r"\bset\s+(?:the\s+)?(.+?)\s+to\s+"
+                  r"['\"]?(-?[\w][\w.\-]*|file://[^\s]+)"
+                  r"(?:\s+(?:seconds?|minutes?|ms))?"
+                  r"(?:\s+in\b|\s*\.?$)",
+                  task.strip(), re.I)
+    if not m:
+        return None
+    field = _norm(m.group(1))
+    value = m.group(2).strip().casefold()
+    rev = view.snapshot.rev
+    for pattern, kind, options in _VALUE_FIELDS:
+        if not re.fullmatch(pattern, field):
+            continue
+        if kind == "sel":
+            arg = options.get(value)
+            if arg is None:
+                return None
+            labels = _VALUE_SEL_LABELS.get(field, ())
+            sels = [n for n in view.nodes(("sel",))
+                    if view.eff.get(n.id) and not n.readonly
+                    and (core_label(n.label).casefold()
+                         in labels
+                         or n.accessible_id
+                         == "character_row")]
+            if len(sels) != 1:
+                return None
+            node = sels[0]
+            if any(h.startswith(f"sel {node.id} ")
+                   for h in history):
+                return None
+            if core_label(node.value or "") == arg:
+                return None
+            return _hit(
+                "value-control",
+                [Action("sel", rev, target=node.id,
+                        arg=arg)],
+                f"value-control sel {node.label} -> {arg}",
+                task, view)
+        if kind == "radio":
+            arg = options.get(value)
+            if arg is None:
+                return None
+            # Radio page open: grp カーソルの大きさ present.
+            on_page = any(
+                n.kind == "grp"
+                and core_label(n.label) == "カーソルの大きさ"
+                for n in view.snapshot.walk())
+            if on_page:
+                radios = [n for n in view.nodes(("chk",))
+                          if view.pressable(n)
+                          and core_label(n.label) == arg]
+                if len(radios) != 1:
+                    return None
+                node = radios[0]
+                if node.checked is True:
+                    return None
+                if any(h.startswith(f"chk {node.id} ")
+                       for h in history):
+                    return None
+                return _hit(
+                    "value-control",
+                    [Action("chk", rev, target=node.id,
+                            arg="on")],
+                    f"value-control radio {arg} "
+                    f"(cursor size {value})", task, view)
+            entries = [n for n in view.nodes(("btn",))
+                       if view.pressable(n)
+                       and core_label(n.label)
+                       in ("カーソルの大きさ", "cursor size")]
+            if len(entries) == 1 and not any(
+                    h.startswith(f"act {entries[0].id}")
+                    for h in history):
+                return _hit(
+                    "value-control",
+                    [Action("act", rev,
+                            target=entries[0].id)],
+                    "value-control entry カーソルの大きさ",
+                    task, view)
+            return None
+        if kind == "mode-btn":
+            arg = options.get(value)
+            if arg is None:
+                return None
+            btns = [n for n in view.nodes(("btn",))
+                    if view.pressable(n)
+                    and core_label(n.label) == arg]
+            if len(btns) != 1:
+                return None
+            if any(h.startswith(f"act {btns[0].id}")
+                   for h in history):
+                return None
+            return _hit(
+                "value-control",
+                [Action("act", rev, target=btns[0].id)],
+                f"value-control mode button {arg}",
+                task, view)
+        if kind == "sort-menu":
+            # Probe 2026-12-19 (sets DO/DP seam): the view-
+            # options sort items (A-Z/サイズ) set the current
+            # folder's sort metadata, NOT default-sort-order
+            # (item already checked サイズ while gsettings
+            # stayed 'name'), and the Files preferences
+            # dialog has no default-sort row.  GUI-less for
+            # the default key: decline, never press the
+            # per-folder menu as if it were the default.
+            return None
+        if kind in ("radio-pair", "menu-radio"):
+            arg = options.get(value)
+            if arg is None:
+                return None
+            def _opt_nodes(label):
+                return [n for n in view.nodes(("btn", "chk"))
+                        if view.pressable(n)
+                        and not n.destructive
+                        and (core_label(n.label) == label
+                             or core_label(n.label).startswith(
+                                 label + " ")
+                             or core_label(n.label).startswith(
+                                 label + "("))]
+            # Pair proof: every option of the segment must
+            # be visible together -- a lone ダブルクリック
+            # elsewhere is not the click-policy row.
+            present = {v: _opt_nodes(lbl)
+                       for v, lbl in options.items()}
+            if all(len(v) == 1 for v in present.values()):
+                if kind == "menu-radio":
+                    siblings, _arr = _VALUE_MENU_RADIO[field]
+                    if not any(
+                            core_label(n.label) == sib
+                            or sib in n.label
+                            for sib in siblings
+                            for n in view.snapshot.walk()):
+                        return None
+                node = present[value][0]
+                if node.checked is True:
+                    return None    # already selected
+                if any(h.startswith(f"act {node.id}")
+                       or h.startswith(f"chk {node.id} ")
+                       for h in history):
+                    return None
+                return _hit(
+                    "value-control",
+                    [_press_action(view, node)],
+                    f"value-control radio {node.label} "
+                    f"({field} {value})", task, view)
+            if kind == "radio-pair":
+                return None    # row not arrived yet
+            # menu-radio arrival: open the menu carrying
+            # the segment, before preferences-arrival
+            # spends Ctrl+, / opens a prefs dialog that
+            # does not contain the row (editor style,
+            # Weather temperature; probe 2026-12-19).
+            if any(core_label(w.label) in (
+                    "設定", "環境設定", "preferences",
+                    "settings")
+                   for w in view.snapshot.windows):
+                return None    # prefs dialog already open
+            opens = sum(1 for h in history
+                        if h.startswith("chk ")
+                        and h.endswith(" on"))
+            if opens >= 2:
+                return None
+            _siblings, arrival = _VALUE_MENU_RADIO[field]
+            if arrival == "main-menu":
+                toggles = [n for n in view.nodes(("chk",))
+                           if view.pressable(n)
+                           and core_label(n.label) in (
+                               "メインメニュー", "main menu")
+                           and n.checked is not True]
+            else:
+                # Weather: the only menu toggle is unnamed;
+                # require it unique and no named main menu.
+                if any(core_label(n.label) in (
+                        "メインメニュー", "main menu")
+                       for n in view.nodes(("chk",))):
+                    return None
+                toggles = [n for n in view.nodes(("chk",))
+                           if view.pressable(n)
+                           and not n.label.strip()
+                           and n.checked is not True]
+            if len(toggles) != 1:
+                return None
+            return _hit(
+                "value-control",
+                [Action("chk", rev, target=toggles[0].id,
+                        arg="on")],
+                f"value-control arrival: open menu for "
+                f"{field}", task, view)
+        if kind == "gui-less":
+            # Probed GUI-less in this build (set EA/EB,
+            # EE/EF string rows): decline here, never a
+            # guessed native set.
+            return None
+        if kind == "bg-grid":
+            # Only the day URI is settable from the grid
+            # (f45 entries: picture-uri=day, night is
+            # picture-uri-dark); night declines.
+            if "f45-01-day" not in task:
+                return None
+            rows = [n for n in view.nodes(("chk",))
+                    if view.pressable(n)
+                    and core_label(n.label)
+                    == "fedora 45 default"]
+            if len(rows) == 1:
+                node = rows[0]
+                if node.checked is True:
+                    return None
+                if any(h.startswith(f"chk {node.id} ")
+                       for h in history):
+                    return None
+                return _hit(
+                    "value-control",
+                    [Action("chk", rev, target=node.id,
+                            arg="on")],
+                    "value-control background grid "
+                    "Fedora 45 Default (picture-uri day)",
+                    task, view)
+            if not any(h.startswith(
+                    "native settings-panel:background")
+                    for h in history):
+                return _hit(
+                    "value-control",
+                    [native_panel_action(rev, "background")],
+                    "value-control arrival: native "
+                    "settings-panel:background deep link",
+                    task, view)
+            if not any(h.startswith("wait ")
+                       for h in history):
+                return _hit(
+                    "value-control",
+                    [Action("wait", rev,
+                            amount=_SETTLE_WAIT_MS)],
+                    "value-control background panel settle",
+                    task, view)
+            return None
+        if kind in ("slider-row", "idle-sel"):
+            if kind == "slider-row":
+                aid, labels, sign, arr_labels, arr_aid = \
+                    _VALUE_SLIDERS[field]
+                rows = [n for n in view.nodes(("scr",))
+                        if view.eff.get(n.id)
+                        and not n.readonly
+                        and n.role == "slider"
+                        and (n.accessible_id == aid
+                             or (not n.accessible_id
+                                 and core_label(n.label)
+                                 in labels
+                                 and field not in (
+                                     "mouse speed",
+                                     "touchpad speed")))]
+            else:
+                aid, arr_labels, arr_aid = (
+                    "blank_screen_delay_row",
+                    ("省電力", "power saving"), None)
+                rows = [n for n in view.nodes(("sel",))
+                        if view.eff.get(n.id)
+                        and not n.readonly
+                        and (n.accessible_id == aid
+                             or core_label(n.label) in (
+                                 "画面が暗くなるまでの時間",
+                                 "screen blank"))]
+            if len(rows) == 1:
+                node = rows[0]
+                try:
+                    want = float(value)
+                except ValueError:
+                    return None
+                if kind == "idle-sel":
+                    if want <= 0 or want % 60:
+                        return None
+                    arg = f"{int(want // 60)} 分"
+                    if core_label(node.value or "") == arg:
+                        return None
+                    if any(h.startswith(f"sel {node.id} ")
+                           for h in history):
+                        return None
+                    return _hit(
+                        "value-control",
+                        [Action("sel", rev,
+                                target=node.id, arg=arg)],
+                        f"value-control idle sel "
+                        f"{node.label} -> {arg}",
+                        task, view)
+                amount = sign * want
+                if any(h.startswith(f"scr {node.id} ")
+                       for h in history):
+                    return None
+                return _hit(
+                    "value-control",
+                    [Action("scr", rev, target=node.id,
+                            amount=amount, absolute=True)],
+                    f"value-control slider {field} "
+                    f"aid={aid} -> {amount:g}",
+                    task, view)
+            if rows:
+                return None    # ambiguous rows: decline
+            # Arrival: entry row / view-switcher tab, only
+            # when observed pressable and not yet pressed.
+            # The sidebar panel row shares some labels
+            # (マウスとタッチパッド etc.) -- core_label
+            # equality plus aid (when known) keeps the
+            # press on the entry/tab, never the sidebar.
+            entries = [n for n in view.nodes(("btn",))
+                       if view.pressable(n)
+                       and not n.destructive
+                       and core_label(n.label)
+                       in arr_labels
+                       and (arr_aid is None
+                            or n.accessible_id == arr_aid)]
+            if len(entries) == 1 and not any(
+                    h.startswith(f"act {entries[0].id}")
+                    for h in history):
+                return _hit(
+                    "value-control",
+                    [_press_action(view, entries[0])],
+                    f"value-control arrival: "
+                    f"{entries[0].label} for {field}",
+                    task, view)
+            return None
+        if kind == "spin":
+            labels = _VALUE_SPIN_LABELS.get(field, ())
+            spins = [n for n in view.nodes(("txt",))
+                     if view.eff.get(n.id)
+                     and not n.readonly
+                     and core_label(n.label).casefold()
+                     in labels]
+            if len(spins) != 1:
+                return None
+            node = spins[0]
+            if any(h.startswith(f"set {node.id} ")
+                   for h in history):
+                return None
+            return _hit(
+                "value-control",
+                [Action("set", rev, target=node.id,
+                        arg=value)],
+                f"value-control spin {node.label} "
+                f"-> {value}", task, view)
+        if kind == "slider":
+            rows = [n for n in view.nodes(("btn",))
+                    if core_label(n.label)
+                    in ("拡大率", "magnification factor")]
+            for row in rows:
+                scrs = [c for c in row.walk()
+                        if c.kind == "scr"
+                        and c.scroll_max > 0]
+                if len(scrs) != 1:
+                    continue
+                try:
+                    amount = int(round(float(value)))
+                except ValueError:
+                    return None
+                if any(h.startswith(f"scr {scrs[0].id} ")
+                       for h in history):
+                    return None
+                return _hit(
+                    "value-control",
+                    [Action("scr", rev,
+                            target=scrs[0].id,
+                            amount=amount, absolute=True)],
+                    f"value-control slider {row.label} "
+                    f"-> {value}", task, view)
+            return None
+    return None
+
+
+def _preferences_shortcut_rule(task, view, history, rule_history=(), dialog_pages=()):
     """Ctrl+, opens preferences in most GNOME apps.
 
     Unknown-B Logs/Snapshot: the main menu has no Preferences
@@ -3232,10 +7074,19 @@ def _preferences_shortcut_rule(task, view, history):
     item is visible and menu exploration already happened or
     no menu toggle exists.
     """
+    if _reveal_owns(task, view, history):
+        return None
     if not re.search(r"preference|settings|設定", task, re.I):
         return None
     if any(h.startswith("key ctrl+,") for h in history):
         return None
+    if "menu-item" in rule_history or _prefs_arrived(view, dialog_pages):
+        return None      # item already pressed / dialog open
+    _oi = [i for i, h in enumerate(history)
+           if h.startswith("chk ") and h.endswith(" on")]
+    if _oi and any(h.startswith("act ")
+                   for h in history[_oi[-1] + 1:]):
+        return None      # prefs item press already happened
     for n in view.nodes(("btn", "lnk", "chk")):
         if view.pressable(n) and core_label(n.label).casefold() \
                 in ("設定", "環境設定", "preferences", "settings"):
@@ -3902,6 +7753,15 @@ def _dialog_checklist_rule(task, view, history):
                         [_press_action(view, item)],
                         f"check {want!r} in the dialog checklist",
                         task, view)
+        if "key Space" not in history:
+            # Set M probe: btn act selects/focuses the row but
+            # does not toggle it (backend stayed empty); the
+            # GtkTreeView toggle key is Space on the selected
+            # row.  One Space, then confirm next snapshot.
+            return _hit("dialog-checklist",
+                        [Action("key", rev, arg="Space")],
+                        f"toggle {want!r} row with Space",
+                        task, view)
         return _hit("dialog-checklist",
                     [Action("act", rev, target=confirms[0].id)],
                     f"{want!r} checked; confirm", task, view,
@@ -4026,15 +7886,177 @@ def _terminal_copy_rule(task, view, history):
         task, view, history)
 
 
+def _gtk_action_rule(task, view, history, gtk_actions,
+                     rule_history=(), dialog_pages=()):
+    """Pack gtk-actions runtime consumption (set AS).
+
+    Setup exploration seeded from the cheap static fetch and
+    probe-verified that activating app.preferences opens the
+    preferences dialog.  At runtime, when the task wants
+    preferences, the dialog has not arrived, and a window
+    matching the pack's app hint is present, activate the
+    action once (native route, labelled as such) instead of
+    hunting the hamburger.  The window hint is mandatory:
+    packs for several apps load together and firing another
+    app's action would activate the wrong app.  One firing
+    per task; arrival/toggle rules own the dialog after.
+    """
+    if not gtk_actions or _NEGATION.search(task):
+        return None
+    if not re.search(r"preference|settings|設定", task, re.I):
+        return None
+    if _settings_context(view) or _prefs_arrived(view, dialog_pages):
+        return None
+    if any(h.startswith("native gtk-action:") for h in history) \
+            or "pack-gtk-action" in rule_history:
+        return None
+    titles = [_norm(core_label(w.label))
+              for w in view.snapshot.windows if w.label]
+    apps = _snapshot_apps(view)
+    # Set BF: an empty/not-ready main window (Web/Maps in BE)
+    # has no title to match, but the snapshot now identifies
+    # its application.  App identity matching the hint, the
+    # bus name, or the object path is the same proof a title
+    # match was; identity matching none of them still blocks,
+    # so another app's seed never fires.  Exactly one seed
+    # may claim the identity -- ambiguity declines.
+    matched = []
+    for ga in gtk_actions:
+        hints = [_norm(h) for h in
+                 (getattr(ga, "window", "") or "").split(",")
+                 if _norm(h)]
+        if not hints:
+            continue
+        title_proof = any(
+            hint in t or t in hint
+            for hint in hints for t in titles if t)
+        app_proof = any(
+            _identity_matches(
+                a, *(hints + [getattr(ga, "bus_name", ""),
+                              getattr(ga, "object_path", "")]))
+            for a in apps)
+        if title_proof or app_proof:
+            matched.append(ga)
+    if len({(ga.bus_name, ga.action_id)
+            for ga in matched}) != 1:
+        return None
+    for ga in matched:
+        try:
+            action = native_gtk_action_action(
+                view.snapshot.rev, ga.action_id, ga.bus_name,
+                ga.object_path)
+        except ActionError:
+            continue
+        return _hit("pack-gtk-action", [action],
+                    f"activate {ga.action_id} on {ga.bus_name} "
+                    f"(probe-verified preferences arrival)",
+                    task, view)
+    return None
+
+
+def _gtk_action_settle_rule(task, view, history,
+                            rule_history=(), dialog_pages=()):
+    """Verify dialog arrival after pack-gtk-action (set AT).
+
+    AS: the seed fired but the next snapshot was read before
+    the dialog rendered / was recognised, arrival rules then
+    hunted the hamburger and burned steps.  After a native
+    gtk-action, if no preferences dialog has arrived yet,
+    settle-wait (bounded, counted by rule_history) instead of
+    acting on the pre-dialog tree.  Once arrived, toggle /
+    prefs-explore own target-row reach; after the budget,
+    ordinary arrival resumes (no wait loop, no refire --
+    _gtk_action_rule's once-guard still holds).
+    """
+    if not any(h.startswith("native gtk-action:")
+               for h in history):
+        return None
+    if _settings_context(view) or _prefs_arrived(view, dialog_pages):
+        return None
+    if list(rule_history).count("gtk-action-settle") >= 2:
+        return None
+    return _hit("gtk-action-settle",
+                [Action("wait", view.snapshot.rev, amount=1200)],
+                "gtk-action fired; waiting to verify "
+                "preferences dialog arrival (snapshot diff)",
+                task, view)
+
+
+def _transition_rule(task, view, history, transitions):
+    """Pack GUI transition map: target absent, open its 1-hop.
+
+    Setup probing recorded trigger -> revealed labels.  Fire
+    only when a revealed label matches the task (directly or
+    via the en->ja lexicon), that label is not already on
+    screen, and the trigger is uniquely pressable and not
+    yet pressed.  Navigation only; the revealed screen is
+    then handled by the ordinary rules/model.
+    """
+    if not transitions or _NEGATION.search(task):
+        return None
+    visible = {_norm(core_label(n.label))
+               for n in view.snapshot.walk() if n.label}
+    fragments = [f for f in _task_labels(task) if len(f) >= 2]
+    for tr in transitions:
+        hit_reveal = None
+        for reveal in tr.reveals:
+            rn = _norm(core_label(reveal))
+            if not rn or rn in visible:
+                continue
+            if _label_in(reveal, task) or any(
+                    _norm(f) in rn or rn in _norm(f)
+                    for f in fragments):
+                hit_reveal = reveal
+                break
+        if hit_reveal is None:
+            # Task names the panel/menu itself ("about
+            # settings"): probing proved this trigger opens
+            # it, and its contents are not yet on screen.
+            tn = _norm(core_label(tr.trigger_label))
+            if tn and any(
+                    _norm(f) == tn or _norm(f) in tn
+                    for f in fragments) and any(
+                    _norm(core_label(r)) not in visible
+                    for r in tr.reveals):
+                hit_reveal = tr.reveals[0]
+            else:
+                continue
+        triggers = [n for n in view.nodes((tr.trigger_kind,))
+                    if view.pressable(n) and not n.destructive
+                    and _norm(core_label(n.label))
+                    == _norm(core_label(tr.trigger_label))]
+        if len(triggers) != 1:
+            continue
+        trig = triggers[0]
+        if f"act {trig.id}" in history or \
+                f"chk {trig.id} on" in history:
+            continue
+        # Ids churn across snapshots (set O: 5 firings);
+        # one navigation attempt per task is enough.
+        if sum(1 for h in history
+               if h.startswith(("act ", "chk "))) >= 2:
+            continue
+        return _hit("pack-transition",
+                    [_press_action(view, trig)],
+                    f"transition map: {tr.trigger_label!r} "
+                    f"reveals {hit_reveal!r}",
+                    task, view)
+    return None
+
+
 def match_rule(task: str, snapshot: Snapshot, *,
                verify: Optional[Callable[[Snapshot], bool]] = None,
                history: Iterable[HistoryItem] = (),
-               packs: Iterable = ()) -> Optional[RuleHit]:
+               packs: Iterable = (),
+               rule_history: Iterable[str] = ()
+               ) -> Optional[RuleHit]:
     """Match one deterministic step, or None to call the model.
 
     ``verify`` is the caller's deterministic postcondition; when it
     already holds the answer is ``done`` without acting.  ``history``
     is prior action lines (with or without ``@rev``).
+    ``rule_history`` is prior rule names (agent's rule_names), used
+    for exact per-rule total-step caps.
     """
     if not task:
         return None
@@ -4050,6 +8072,18 @@ def match_rule(task: str, snapshot: Snapshot, *,
     pack_settings = tuple(
         st for pack in packs
         for st in getattr(pack, "native_settings", ()))
+    pack_transitions = tuple(
+        tr for pack in packs
+        for tr in getattr(pack, "transitions", ()))
+    pack_gtk_actions = tuple(
+        ga for pack in packs
+        for ga in getattr(pack, "gtk_actions", ()))
+    pack_dialog_pages = tuple(
+        dp for pack in packs
+        for dp in getattr(pack, "dialog_pages", ()))
+    pack_nav_graph = tuple(
+        e for pack in packs
+        for e in getattr(pack, "nav_graph", ()) or ())
     for fn in (_escape_rule, _keep_format_rule,
                _save_confirm_rule, _close_rule,
                _focus_rule, _password_entry_rule, _dialog_entry_rule, _dialog_checklist_rule,
@@ -4062,19 +8096,81 @@ def match_rule(task: str, snapshot: Snapshot, *,
                _files_new_folder_rule, _files_rename_rule,
                _files_copy_rule,
                _files_trash_rule, _settings_target_rule,
-               _subpage_nav_rule, _menu_open_rule,
+               _visible_toggle_flip_rule,
+               # L0 nav graph before Settings search: a
+               # recorded route deep-links the panel and
+               # presses the subpage entry deterministically;
+               # search/explore stay as fallback on decline.
+               _nav_graph_rule, _value_control_rule,
+               _settings_panel_rule, _subpage_nav_rule,
+               _settings_scroll_reveal_rule,
+               # Set AU precedence: inside an arrived prefs
+               # dialog, toggle-noun/prefs-explore run before
+               # menu-open/search/copy rules that used to steal
+               # the step and open menus behind the dialog.
+               _toggle_noun_rule, _dialog_negative_rule,
+               _dialog_row_rule,
+               # Set BE: probe-verified gtk-action seed for
+               # main-window apps fires before menu hunting /
+               # preferences-arrival burns once-only guards.
+               _gtk_action_rule, _gtk_action_settle_rule,
+               _prefs_explore_rule,
+               _menu_open_rule,
                _save_as_rule,
                _welcome_rule, _terminal_rule, _search_select_rule,
                _terminal_copy_rule, _copy_visible_rule,
-               _toggle_noun_rule,
-               _menu_item_rule, _generic_menu_rule,
+               _menu_item_rule,
+               _preferences_arrival_rule,
+               _hidden_files_rule, _sel_value_rule,
+               _transition_rule,
+               _generic_menu_rule,
                _preferences_shortcut_rule,
                _download_confirm_rule, _cdp_form_rule,
                _form_submit_rule, _bookmark_rule,
                _import_dialog_rule,
-               _calc_rule, _empty_snapshot_rule, _desired_rule):
+               _calc_rule, _empty_snapshot_rule,
+               _anchored_fields_rule, _desired_rule):
+        # Readiness/empty separation: while explicitly
+        # not-ready and the bounded wait budget remains, only
+        # the native settings route (needs no UI) and the
+        # readiness wait may fire -- GUI rules must not burn
+        # once-only guards (Ctrl+, menu open) or operate an
+        # inert background behind an empty dialog.  After the
+        # budget, normal rules/model resume (no wait loop).
+        if getattr(snapshot, "readiness", "ready") != "ready" \
+                and sum(1 for h in hist
+                        if h.startswith("wait ")) < 3 \
+                and fn not in (_settings_target_rule,
+                               _dialog_negative_rule,
+                               _gtk_action_rule,
+                               _empty_snapshot_rule):
+            continue
         hit = (fn(task, view, hist, pack_settings)
                if fn is _settings_target_rule
+               else fn(task, view, hist, pack_transitions)
+               if fn is _transition_rule
+               else fn(task, view, hist, pack_gtk_actions,
+                       tuple(rule_history), pack_dialog_pages)
+               if fn is _gtk_action_rule
+               else fn(task, view, hist, tuple(rule_history),
+                       pack_nav_graph)
+               if fn is _nav_graph_rule
+               else fn(task, view, hist, tuple(rule_history),
+                       pack_dialog_pages)
+               if fn is _prefs_explore_rule
+               else fn(task, view, hist, pack_dialog_pages)
+               if fn in (_dialog_row_rule,
+                         _dialog_negative_rule,
+                         _settings_panel_rule)
+               else fn(task, view, hist, tuple(rule_history),
+                       pack_dialog_pages)
+               if fn in (_menu_item_rule,
+                         _gtk_action_settle_rule,
+                         _preferences_arrival_rule,
+                         _preferences_shortcut_rule,
+                         _generic_menu_rule)
+               else fn(task, view, hist, pack_dialog_pages)
+               if fn is _menu_open_rule
                else fn(task, view, hist))
         if hit is not None:
             return hit

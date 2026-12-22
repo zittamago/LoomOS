@@ -718,7 +718,11 @@ class ChatTemplateTests(unittest.TestCase):
         self.assertNotIn("<|im_start|>", prompts[0])
         self.assertTrue(prompts[0].startswith("You are fixing"))
 
-    def test_gui_prompts_never_wrapped(self):
+    def test_gui_prompts_mt_chatml_by_default(self):
+        # 2026-12-17: GUI operator prompts are MT-ChatML by
+        # default (measured Mock32 30->32, Practical GUI
+        # 4/8->7/8, JA-12 7->9/12, same 3B weights).  The
+        # coding chat_template flag stays separate.
         task = next(t for t in rp.TASKS
                     if t.name == "compound-onboarding-wizard")
         prompts = []
@@ -735,7 +739,7 @@ class ChatTemplateTests(unittest.TestCase):
         self.assertFalse(row["chat_template"])
         self.assertTrue(prompts)
         for p in prompts:
-            self.assertNotIn("<|im_start|>", p)
+            self.assertTrue(p.startswith("<|im_start|>system"), p[:80])
 
 
 class MixedRunChatDefaultTests(unittest.TestCase):

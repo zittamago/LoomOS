@@ -52,6 +52,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import tier1_tasks as T  # noqa: E402
+from toggle_funnel import ToggleFunnel, funnel_route  # noqa: E402
+from aios.agent import default_chat_template  # noqa: E402
 from aios.serialize import to_lines  # noqa: E402
 from aios.verifier import verify_predicate  # noqa: E402
 
@@ -72,7 +74,9 @@ MODEL_FLAGS = dict(
     # Live only: Enter after act/set/menu-open or in a
     # dialog/name field, one wait after act/key, alternating
     # key/wait breaker excludes both from the grammar.
-    key_wait_containment=True)
+    key_wait_containment=True,
+    # MT-ChatML default; AIOS_CHAT_TEMPLATE=none for raw A/B.
+    chat_template=default_chat_template())
 
 
 def _load_packs():
@@ -187,7 +191,8 @@ def llama_request(prompt: str, grammar: str = "",
     temperature 0 for reproducible operator behaviour.
     """
     body = {"prompt": prompt, "n_predict": n_predict,
-            "temperature": 0.0, "cache_prompt": True}
+            "temperature": 0.0, "cache_prompt": True,
+            "stop": ["<|im_end|>", "<|end|>"]}
     if grammar:
         body["grammar"] = grammar
     return body
@@ -250,11 +255,47 @@ def make_llama_model(base_url: str = "http://127.0.0.1:8080",
 # Process to terminate so a task starts from exactly one window.
 # Duplicate instances (live calc: two windows, kept=74, every
 # label ambiguous, calc rule declining) poison the whole run.
+#
+# Residual audit 2026-12-19: this registry held only the four
+# Tier1 apps and each unknown set added only its own apps, so
+# windows from earlier sets (loupe/yelp ~23h, simple-scan,
+# snapshot/showtime, Maps, tecla...) were never classified,
+# never killed, and accumulated across sets -- cleanup only
+# ever saw the current set's apps.  The registry therefore
+# lists every benchmark app used by any set; runners may add
+# more, never remove.  This is a dedicated benchmark desktop:
+# periodic/no-window-info cleanup terminates all of these.
 APP_PROCESSES = {
     "settings": "gnome-control-center",
     "editor": "gnome-text-editor",
     "files": "nautilus",
     "calculator": "gnome-calculator",
+    "zenity": "zenity",
+    "epiphany": "epiphany",
+    "sysmon": "gnome-system-monitor",
+    "ptyxis": "ptyxis",
+    "software": "gnome-software",
+    "calendar": "gnome-calendar",
+    "maps": "gnome-maps",
+    "maps-service": "org.gnome.Maps",
+    "snapshot": "snapshot",
+    "showtime": "showtime",
+    "boxes": "gnome-boxes",
+    "contacts": "gnome-contacts",
+    "papers": "papers",
+    "loupe": "loupe",
+    "clocks": "gnome-clocks",
+    "weather": "gnome-weather",
+    "characters": "gnome-characters",
+    "baobab": "baobab",
+    "yelp": "yelp",
+    "tecla": "tecla",
+    "simple-scan": "simple-scan",
+    "seahorse": "seahorse",
+    "fonts": "gnome-font-viewer",
+    "libreoffice": "soffice.bin",
+    "firefox": "firefox",
+    "vivaldi": "vivaldi",
 }
 
 
@@ -476,16 +517,59 @@ def _safe_window_info(window_info):
         return None
 
 
+def _process_running(app_key):
+    """True/False/None(unknown): anchored pgrep for the app."""
+    proc_name = APP_PROCESSES.get(app_key)
+    if not proc_name:
+        return None
+    pattern = rf"(^|/){proc_name}( |$)"
+    r = sh(f"pgrep -f {shlex.quote(pattern)}")
+    out = (getattr(r, "stdout", "") or "").strip()
+    if out:
+        return True
+    return False if getattr(r, "returncode", 1) in (0, 1) else None
+
+
+def window_cleanup_audit(window_info=None, apps=None):
+    """Audit leftover known windows/processes (set CD).
+
+    BZ/CA audit finding: cleanup trusted window_info
+    classification alone -- a Settings window left on a
+    sub-panel (title 共有), or a snapshot momentarily
+    returning no candidates, read as verified_clean while
+    the single-instance process (and its panel state)
+    survived into the next task, and callers never checked
+    verified_clean anyway.  The audit therefore cross-checks
+    the process table for every known app (or ``apps``).
+    """
+    infos = _safe_window_info(window_info)
+    keys = list(apps) if apps is not None else list(APP_PROCESSES)
+    leftover_windows = [i for i in (infos or ())
+                        if known_app(i) in keys]
+    leftover_processes = [k for k in keys
+                          if _process_running(k) is True]
+    return {"windows": infos,
+            "leftover_windows": leftover_windows,
+            "leftover_processes": leftover_processes,
+            "clean": not leftover_windows
+            and not leftover_processes}
+
+
 def cleanup_inter_task(task=None, window_counter=None,
-                       window_info=None, include_target=True):
+                       window_info=None, include_target=True,
+                       rounds=3):
     """Close previous Tier1 app windows/dialogs; verify clean.
 
     TERM first (apps may raise a save-confirm dialog and stay),
-    then KILL whatever known Tier1 windows remain -- a modal
-    dialog from the previous task otherwise steals focus and
-    blocks every later task.  With no live window list (dry-run
-    before launch) all known Tier1 apps are terminated
-    unverified; with one, only apps actually present are.
+    then KILL whatever remains, retrying until the audit
+    (windows + process table) is clean or ``rounds`` run out.
+    With no live window list (dry-run before launch) all known
+    Tier1 apps are terminated unverified.  With one, present
+    apps plus -- when include_target -- the target app itself:
+    a single-instance app (gnome-control-center) left on a
+    sub-panel must die before relaunch even if window_info
+    momentarily classifies nothing (set BZ leftover 共有
+    panel started the next task).
     """
     infos_before = _safe_window_info(window_info)
     before = _count_windows(window_counter)
@@ -495,46 +579,103 @@ def cleanup_inter_task(task=None, window_counter=None,
         apps = list(APP_PROCESSES)
     else:
         apps = sorted({known_app(i) for i in infos_before} - {None})
-    if task is not None and not include_target:
+    if task is not None:
         same = _same_process_keys(task)
-        apps = [a for a in apps if a not in same]
+        if include_target:
+            apps = sorted(set(apps) | (same & set(APP_PROCESSES)))
+        else:
+            apps = [a for a in apps if a not in same]
     info = {"before": before, "after": before,
-            "terminated": [], "killed": [],
+            "terminated": [], "killed": [], "rounds": 0,
             "windows_before": infos_before,
             "windows_after": infos_before,
-            "verified_clean": None}
+            "verified_clean": None, "audit": None}
     if not apps:
         info["verified_clean"] = infos_before is not None
         return info
-    for app_key in apps:
-        if _pkill_app(app_key, "TERM"):
-            info["terminated"].append(app_key)
-    time.sleep(0.5)
-    infos = _safe_window_info(window_info)
-    remaining = apps
-    if infos is not None:
-        remaining = sorted(
-            ({known_app(i) for i in infos} - {None}) & set(apps))
-    if remaining:
-        # Still open after TERM: a save-confirm dialog is the
-        # usual reason.  Benchmark state is reset per task, so
-        # KILL is safe here and is the only way past the modal.
-        for app_key in remaining:
-            if _pkill_app(app_key, "KILL"):
-                info["killed"].append(app_key)
+    infos = infos_before
+    for round_no in range(max(1, rounds)):
+        info["rounds"] = round_no + 1
+        signal = "TERM" if round_no == 0 else "KILL"
+        for app_key in apps:
+            if _pkill_app(app_key, signal):
+                bucket = ("terminated" if signal == "TERM"
+                          else "killed")
+                if app_key not in info[bucket]:
+                    info[bucket].append(app_key)
         time.sleep(0.5)
         infos = _safe_window_info(window_info)
+        audit = window_cleanup_audit(
+            window_info=(lambda: infos) if infos is not None
+            else None, apps=apps)
+        info["audit"] = audit
+        if audit["clean"]:
+            break
+        # Narrow to what actually remains for the next round.
+        remaining = sorted(
+            {known_app(i) for i in audit["leftover_windows"]}
+            | set(audit["leftover_processes"]))
+        if remaining:
+            apps = [a for a in remaining if a in APP_PROCESSES]
     info["windows_after"] = infos
     after = _count_windows(window_counter)
     if after is None and infos is not None:
         after = len(infos)
     info["after"] = after
-    if infos is not None:
-        info["verified_clean"] = not (
-            ({known_app(i) for i in infos} - {None}) & set(apps))
+    if info["audit"] is not None:
+        info["verified_clean"] = bool(info["audit"]["clean"])
     elif after is not None:
         info["verified_clean"] = after == 0
     return info
+
+
+def cleanup_until_clean(task=None, window_counter=None,
+                        window_info=None, include_target=True,
+                        attempts=2):
+    """cleanup_inter_task, retried while not verified clean.
+
+    Residual audit 2026-12-19: verified_clean was recorded but
+    never checked, so a cleanup that failed to kill a leftover
+    window silently poisoned the next task.  Retry the whole
+    TERM/KILL cycle; the returned report carries ``attempts``
+    and the final ``verified_clean`` for the result record.
+    """
+    info = cleanup_inter_task(
+        task, window_counter=window_counter,
+        window_info=window_info,
+        include_target=include_target)
+    done = 1
+    while info.get("verified_clean") is False \
+            and done < max(1, attempts):
+        info = cleanup_inter_task(
+            task, window_counter=window_counter,
+            window_info=window_info,
+            include_target=include_target)
+        done += 1
+    info["attempts"] = done
+    return info
+
+
+def periodic_cleanup(tasks_done, every=4, task=None,
+                     window_info=None, force=False):
+    """Periodic window cleanup between tasks (set CD).
+
+    Per-task cleanup runs inside run_task; this is the belt
+    over it for long sets: every ``every`` completed tasks
+    (and when forced, e.g. set start/end) audit all known
+    apps and clean whatever leaked, returning the audit +
+    cleanup report, else None.  A leftover single-instance
+    window otherwise compounds across a whole set.
+    """
+    if not force and (every <= 0 or tasks_done <= 0
+                      or tasks_done % every):
+        return None
+    audit = window_cleanup_audit(window_info=window_info)
+    cleanup = None
+    if not audit["clean"]:
+        cleanup = cleanup_inter_task(task, window_info=window_info)
+    return {"tasks_done": tasks_done, "audit": audit,
+            "cleanup": cleanup}
 
 
 def _is_execution_error(exc_or_text) -> bool:
@@ -582,8 +723,13 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
     execution_error = False
     cleanup = {}
     only_target = None
+    # Toggle arrival funnel over the whole run (set U):
+    # raw -> pruned -> on_screen -> flip, observed on every
+    # snapshot, not just launch.
+    funnel = ToggleFunnel(
+        getattr(task, "toggle_labels", ()) or task.labels)
     if dry_run:
-        cleanup["before_launch"] = cleanup_inter_task(task)
+        cleanup["before_launch"] = cleanup_until_clean(task)
         cleanup["editor_state_before"] = reset_editor_state()
         for cmd in task.reset:
             sh(cmd)
@@ -600,7 +746,7 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
             # relaunch once, then re-verify the count.
             if proc is not None:
                 proc.terminate()
-            cleanup["before_launch"] = cleanup_inter_task(task)
+            cleanup["before_launch"] = cleanup_until_clean(task)
             cleanup["editor_state_before"] = reset_editor_state()
             duplicates = cleanup["before_launch"]
             proc, launch_used, attempts2, raw_labels, lines, \
@@ -612,6 +758,8 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
                 and "保存しますか" not in line
                 and "save changes" not in line.casefold())
         duplicates["window_count"] = window_count
+        funnel.observe_raw_labels(raw_labels)
+        funnel.observe_snapshot(lines)
         result = None
         acted_ok = reflected = False
         state = collect_state()
@@ -631,7 +779,22 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
                 allow_destructive=(
                     task.name == "files-trash-file"))
         live = live_factory()
-        cleanup["before_launch"] = cleanup_inter_task(
+        try:
+            _orig_snapshot = live.snapshot
+
+            def _funnel_snapshot(_orig=_orig_snapshot):
+                snap = _orig()
+                try:
+                    funnel.observe(
+                        snap, getattr(live, "_candidates", None))
+                except Exception:
+                    pass  # measurement must never break a run
+                return snap
+
+            live.snapshot = _funnel_snapshot
+        except Exception:
+            pass
+        cleanup["before_launch"] = cleanup_until_clean(
             task, window_counter=live.matching_window_count,
             window_info=live.window_info)
         cleanup["editor_state_before"] = reset_editor_state()
@@ -655,7 +818,7 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
         if window_count is not None and window_count > 1:
             if proc is not None:
                 proc.terminate()
-            cleanup["before_launch"] = cleanup_inter_task(
+            cleanup["before_launch"] = cleanup_until_clean(
                 task, window_counter=live.matching_window_count,
                 window_info=live.window_info)
             cleanup["editor_state_before"] = reset_editor_state()
@@ -672,7 +835,7 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
         only_target = verify_only_target_app(
             task, _safe_window_info(live.window_info))
         if only_target["extra_windows"]:
-            cleanup["post_launch"] = cleanup_inter_task(
+            cleanup["post_launch"] = cleanup_until_clean(
                 task, window_info=live.window_info,
                 include_target=False)
             raw_labels, lines, dump_stats = probe()
@@ -694,7 +857,7 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
             # model transport failure is model-unavailable.
             if proc is not None:
                 proc.terminate()
-            cleanup["after_task"] = cleanup_inter_task(
+            cleanup["after_task"] = cleanup_until_clean(
                 task, window_counter=live.matching_window_count,
                 window_info=live.window_info)
             cleanup["editor_state_after"] = reset_editor_state()
@@ -712,7 +875,8 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
                         only_target
                         and only_target["only_target_app"]),
                     "target_in_raw": T.probe_present(task, raw_labels),
-                    "target_in_pruned": T.probe_present(task, lines)}
+                    "target_in_pruned": T.probe_present(task, lines),
+                    "toggle_funnel": funnel.result(False, "gui")}
         # acted_ok proxy: the operator claimed done.  A loop/fail
         # ending is a decision failure (L3) even if it pressed
         # buttons; done-but-not-reflected is execution (L4).
@@ -743,11 +907,11 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
     if proc is not None:
         proc.terminate()
     if live is not None:
-        cleanup["after_task"] = cleanup_inter_task(
+        cleanup["after_task"] = cleanup_until_clean(
             task, window_counter=live.matching_window_count,
             window_info=live.window_info)
     else:
-        cleanup["after_task"] = cleanup_inter_task(task)
+        cleanup["after_task"] = cleanup_until_clean(task)
     # Between tasks: no draft/session survives into the next
     # editor launch, whichever app runs next.
     cleanup["editor_state_after"] = reset_editor_state()
@@ -761,7 +925,13 @@ def run_task(task, dry_run=True, model=None, live_factory=None,
            "only_target_app": bool(
                only_target and only_target["only_target_app"]),
            "target_in_raw": T.probe_present(task, raw_labels),
-           "target_in_pruned": T.probe_present(task, lines)}
+           "target_in_pruned": T.probe_present(task, lines),
+           "toggle_funnel": funnel.result(
+               ok,
+               funnel_route(
+                   getattr(result, "rule_names", None),
+                   getattr(result, "history", None))
+               if result is not None else "")}
     if result is not None:
         out.update({
             "done": result.done, "failed": result.failed,

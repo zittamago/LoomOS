@@ -160,7 +160,10 @@ class DialogLiveTests(unittest.TestCase):
             self.tree(self.objs()),
             app=("gnome-text-editor", "テキストエディター"),
             window_title=("hello.txt",))
-        self.assertEqual(len(snap.windows), 2)
+        # Post-AK modal scope: usable save dialog scopes the
+        # snapshot to the dialog; background frame is inert.
+        self.assertEqual(len(snap.windows), 1)
+        self.assertEqual(snap.scope, "dialog")
         self.assertEqual(stats.dialog_windows_kept, 1)
         labels = [n.label for n in snap.walk() if n.kind == "btn"]
         self.assertIn("保存", labels)

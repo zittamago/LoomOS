@@ -90,6 +90,10 @@ ROLE_KIND = {
     "table column header": "lbl", "table row header": "lbl",
     "radio button": "btn", "toggle button": "chk",
     "check box": "chk", "check menu item": "chk",
+    # GtkSwitch reports role "switch" in some toolkits; without
+    # this it fell through to grp and dead-grp pruning dropped
+    # the whole switch row (set U funnel: raw+SHOWING, pruned).
+    "switch": "chk",
     "entry": "txt", "text": "txt", "password text": "txt",
     "document text": "txt", "terminal": "txt",
     "spin button": "txt", "combo box": "sel",
@@ -104,7 +108,24 @@ ROLE_KIND = {
 _PREFIX = {"win": "w", "btn": "b", "lnk": "a", "txt": "t", "sel": "s",
            "chk": "c", "scr": "v", "lbl": "l", "grp": "g"}
 _DESTRUCTIVE = re.compile(
-    r"delete|remove|erase|discard|削除|消去|破棄|ゴミ箱", re.IGNORECASE)
+    r"delete|remove|erase|discard|move\s+to\s+trash|send\s+to\s+trash|"
+    r"move\s+to\s+rubbish|\brubbish\s+bin\b|\btrash\b|削除|消去|破棄|ゴミ箱", re.IGNORECASE)
+# Settings subpage navigation rows ("ファイルの履歴とゴミ箱(F)" / "File History & Trash")
+# open a read-only settings panel rather than deleting anything; keep every real
+# trash action ("ゴミ箱へ移動", "ゴミ箱を空にする", "Move to Trash", bare "ゴミ箱") destructive.
+_DESTRUCTIVE_NAV_EXEMPT = re.compile(
+    r"(?:ファイルの)?履歴とゴミ箱|file\s+history\s*&\s*trash", re.IGNORECASE)
+
+
+def _is_destructive_label(text: str) -> bool:
+    if not _DESTRUCTIVE.search(text):
+        return False
+    if _DESTRUCTIVE_NAV_EXEMPT.search(text) and not re.search(
+            r"delete|remove|erase|discard|削除|消去|破棄|ゴミ箱へ|ゴミ箱に|ゴミ箱を空|"
+            r"empty\s+trash|move\s+to\s+trash|send\s+to\s+trash|move\s+to\s+rubbish",
+            text, re.IGNORECASE):
+        return False
+    return True
 _SAVE_CONFIRM_RE = re.compile(
     r"保存しますか|変更を保存|save changes|do you want to save|"
     r"unsaved changes", re.IGNORECASE)
@@ -138,13 +159,20 @@ class AtspiStats:
     duplicate_windows_dropped: int = 0
     no_action_nodes: int = 0   # kept for context, not pressable
     dialog_windows_kept: int = 0
+    # Modal/dialog scoped observation + readiness (post-AK).
+    scope: str = "all"
+    readiness: str = "ready"
+    modal_scoped_windows_dropped: int = 0
+    # Scoped application identities (set BF empty-snapshot
+    # identification); mirrors Snapshot.apps.
+    apps: tuple = ()
 
 
 def _states(raw: dict) -> set:
     return {str(s).lower() for s in raw.get("states") or ()}
 
 
-def kind_for(role: str, states=()) -> str:
+def kind_for(role: str, states=(), actions=()) -> str:
     """Role -> kind, with checklist-row observation (post-K).
 
     Zenity --list --checklist rows are table cells, not check
@@ -153,10 +181,27 @@ def kind_for(role: str, states=()) -> str:
     a checkable item cell to chk lets the row merge below (and
     live candidate resolution, which shares this helper) see
     one labelled chk instead of two anonymous btn cells.
+
+    Set BH (Anthy menu-label table): the toggle cell carries
+    CHECKED only while on -- an off row has neither CHECKABLE
+    nor CHECKED, so it surfaced as an anonymous btn and the
+    pair never merged (btn row, flip unreachable).  The cell
+    does advertise a 'toggle' action in both states, so an
+    item cell with a toggle action is a chk regardless of
+    state.  The label cell beside it offers only
+    expand/edit/activate, and activate on it does not flip
+    the setting (dynabook probe), so it stays btn.
     """
     role = str(role or "").lower()
     st = {str(x).lower() for x in states or ()}
-    if role in _ITEM_ROLES and st & {"checkable", "checked"}:
+    act = {str(x).lower() for x in actions or ()}
+    if role in _ITEM_ROLES and (st & {"checkable", "checked"}
+                                or "toggle" in act):
+        return "chk"
+    # GTK4 GtkPopoverMenu checkable items (e.g. Papers Continuous /
+    # Dual Page) report role="menu item" with CHECKABLE/CHECKED states
+    # instead of "check menu item"; map to chk so on/off state is visible.
+    if role == "menu item" and (st & {"checkable", "checked"}):
         return "chk"
     return ROLE_KIND.get(role, "grp")
 
@@ -265,17 +310,36 @@ def combo_value_and_options(children):
     list_items = []      # (label, states)
     options = []
     stack = list(reversed(list(children or ())))
+    def _item_label(node):
+        name = " ".join(str(node.get("name") or "").split())
+        if name:
+            return name
+        q = list(node.get("children") or ())
+        while q:
+            ch = q.pop(0)
+            if not isinstance(ch, dict):
+                continue
+            r = str(ch.get("role") or "").lower()
+            if r in ("label", "static", "text"):
+                n = " ".join(str(ch.get("name") or "").split())
+                if n:
+                    return n
+            q.extend(ch.get("children") or ())
+        return ""
+
     while stack:
         raw = stack.pop()
         if not isinstance(raw, dict):
             continue
         role = str(raw.get("role") or "").lower()
-        label = " ".join(str(raw.get("name") or "").split())
-        if label and role in ("list item", "menu item"):
-            if label not in options:
-                options.append(label)
-            if role == "list item":
-                list_items.append((label, _states(raw)))
+        if role in ("list item", "menu item"):
+            label = _item_label(raw)
+            if label:
+                if label not in options:
+                    options.append(label)
+                if role == "list item":
+                    list_items.append((label, _states(raw)))
+            continue
         stack.extend(reversed(list(raw.get("children") or ())))
     if not list_items:
         return None, options
@@ -334,6 +398,15 @@ def window_matches(app_name, title, app=None, window_title=None) -> bool:
     return bool(app or window_title)
 
 
+def _is_portal_file_chooser_win(app_name: str, win: Node) -> bool:
+    """True for both legacy xdg-desktop-portal-gtk and GNOME 47+ NautilusFileChooser."""
+    a = str(app_name or "").casefold()
+    if any(x in a for x in ("portal", "filechooser", "file-chooser")):
+        return True
+    aid = str(getattr(win, "accessible_id", "") or "").casefold()
+    return "filechooser" in aid or "file-chooser" in aid
+
+
 def _drop_duplicate_windows(windows, stats):
     """Drop duplicate instances of the same window, keep one.
 
@@ -388,12 +461,68 @@ def convert(raw_windows, rev: int = 0, max_nodes: int = 400,
     stats = AtspiStats()
     budget = {"items": 0, "max_items": max_items}
     windows = []  # (app_name, node, role)
-    for i, raw in enumerate(raw_windows or ()):
+    # Empty-snapshot app identification (set BF): application
+    # names are known from the raw bus tree even when every
+    # window is pruned / shell-only / not yet registered as a
+    # frame.  Collect them before pruning, but scope them:
+    # with an app matcher only matching applications count
+    # (the provider inserts childless stubs for non-matching
+    # apps; naming those would let a pack seed fire for a
+    # merely-running background app).  Owners of kept windows
+    # are added at the end.
+    _raw_apps = []
+    for _raw in raw_windows or ():
+        if not isinstance(_raw, dict):
+            continue
+        _role = str(_raw.get("role") or "").lower()
+        if _role == "application":
+            _name = " ".join(
+                str(_raw.get("name") or "").split())
+            if _name:
+                _raw_apps.append(_name)
+            for _child in _raw.get("children") or ():
+                if isinstance(_child, dict) and _child.get("app"):
+                    _raw_apps.append(" ".join(
+                        str(_child["app"]).split()))
+        elif ROLE_KIND.get(_role) == "win" and _raw.get("app"):
+            _raw_apps.append(" ".join(str(_raw["app"]).split()))
+    if app:
+        _scoped_apps = [a for a in _raw_apps
+                        if _match_any(app, a)]
+    elif window_title:
+        _scoped_apps = []
+    elif len({a.casefold() for a in _raw_apps}) == 1:
+        _scoped_apps = list(_raw_apps)
+    else:
+        _scoped_apps = []
+    # Retention priority (post-AB Text Editor): the global node
+    # cap is consumed in raw order, so a main window flooded
+    # with tab buttons can starve the preferences dialog that
+    # arrives second -- exactly the window the task needs.
+    # Convert dialog/alert and 設定/Preferences-titled windows
+    # first (budget priority), restore raw order afterwards.
+    def _win_prio(raw):
+        role = str(raw.get("role") or "").lower()
+        name = " ".join(str(raw.get("name") or "").split())
+        aid = str(raw.get("accessible_id") or "").casefold()
+        if role in ("dialog", "alert") or "filechooser" in aid or "file-chooser" in aid:
+            return 0
+        if name.casefold() in ("設定", "環境設定",
+                               "preferences", "settings"):
+            return 1
+        return 2
+    _order = sorted(range(len(raw_windows or ())),
+                    key=lambda i: _win_prio(
+                        (raw_windows or ())[i]))
+    _converted = {}
+    for i in _order:
+        raw = (raw_windows or ())[i]
         role = str(raw.get("role") or "").lower()
         if ROLE_KIND.get(role) == "win":
             node = _convert(raw, (i,), stats, max_nodes, budget)
             if node is not None:
-                windows.append((str(raw.get("app") or ""), node, role))
+                _converted.setdefault(i, []).append(
+                    (str(raw.get("app") or ""), node, role))
         else:  # application/desktop wrapper: promote its window children
             app_name = str(raw.get("name") or "")
             for j, child in enumerate(raw.get("children") or ()):
@@ -401,9 +530,11 @@ def convert(raw_windows, rev: int = 0, max_nodes: int = 400,
                     node = _convert(child, (i, j), stats, max_nodes,
                                     budget)
                     if node is not None:
-                        windows.append(
+                        _converted.setdefault(i, []).append(
                             (str(child.get("app") or app_name), node,
                              str(child.get("role") or "").lower()))
+    windows = [entry for i in range(len(raw_windows or ()))
+               for entry in _converted.get(i, [])]
     windows = [(a, w, r) for a, w, r in windows
                if w.label not in ("Main stage",)]
     _all_windows = list(windows)
@@ -431,14 +562,23 @@ def convert(raw_windows, rev: int = 0, max_nodes: int = 400,
                 question = " ".join(
                     [w.label] + [n.label for n in w.walk()
                                  if n.kind == "lbl"])
-                if (r in ("dialog", "alert")
+                # Set AZ: Ptyxis preferences dialog reports
+                # as a frame titled 設定, not role dialog;
+                # the title filter dropped exactly the
+                # arrived dialog (probe dump without title
+                # filter saw it, runner snapshot never did).
+                # Retain prefs-titled windows of the target
+                # app alongside dialog/alert windows.
+                prefs_titled = w.label.strip().casefold() in (
+                    "設定", "環境設定", "preferences",
+                    "settings")
+                if ((r in ("dialog", "alert") or prefs_titled)
                         and (window_matches(a, w.label, app, None)
                              # Portal file-chooser dialog: app is
                              # xdg-desktop-portal-*, never the
                              # requesting app (post-K).
-                             or any(x in str(a).casefold() for x in
-                                    ("portal", "filechooser",
-                                     "file-chooser")))) \
+                             or _is_portal_file_chooser_win(a, w))) \
+                        or _is_portal_file_chooser_win(a, w) \
                         or _SAVE_CONFIRM_RE.search(question):
                     matched.append((a, w, r))
                     stats.dialog_windows_kept += 1
@@ -468,6 +608,97 @@ def convert(raw_windows, rev: int = 0, max_nodes: int = 400,
     windows = _drop_duplicate_windows(windows, stats)
     windows = [(a, _merge_checklist_rows(w), r)
                for a, w, r in windows]
+    windows = [(a, _dedupe_cloned_tab_pages(w, stats), r)
+               for a, w, r in windows]
+    windows = [(a, _cap_duplicate_btns(w, stats), r)
+               for a, w, r in windows]
+    # Modal/dialog scoped observation + readiness/empty
+    # separation (post-AK, Gemini evaluation).  When a usable
+    # dialog/alert (or a 設定/Preferences-titled dialog window)
+    # sits over background windows, the background is inert:
+    # scope the snapshot to the dialog(s) only, so duplicate
+    # labels / node-cap flooding / model attention on dead
+    # controls disappear.  A dialog with NO usable controls is
+    # not an empty UI to operate -- it is not-ready: keep the
+    # background (scoping to it would blind the agent) and say
+    # readiness="dialog-empty" so rules wait instead of
+    # burning menu guards/decodes.  Likewise a window shell
+    # with only close/minimise chrome is "shell-only" (app
+    # content not loaded, e.g. Software kept=2), and no window
+    # at all is "no-window"; both are distinct from a ready
+    # snapshot whose target merely is absent.
+    def _usable(win):
+        for n in win.walk():
+            if n.kind not in ("btn", "lnk", "chk", "txt",
+                              "sel", "scr") or not n.enabled:
+                continue
+            if n.kind in ("btn", "lnk", "chk") \
+                    and not n.pressable:
+                continue
+            if n.kind in ("btn", "lnk") and \
+                    (n.label or "").strip().casefold() in (
+                        "close", "閉じる", "minimize",
+                        "最小化", "maximize", "最大化", ""):
+                continue
+            return True
+        return False
+
+    def _is_dialog(entry):
+        _a, w, r = entry
+        if r in ("dialog", "alert"):
+            return True
+        # GNOME 47+/51 portal FileChooser runs as a modal frame in
+        # org.gnome.Nautilus with accessible_id='NautilusFileChooser'.
+        if _is_portal_file_chooser_win(_a, w) and len(windows) > 1:
+            return True
+        # Preferences dialogs in some toolkits report as frame;
+        # the exact 設定/Preferences title + a background window
+        # is the same modal shape (retention priority above).
+        return len(windows) > 1 and \
+            " ".join((w.label or "").split()).casefold() in (
+                "設定", "環境設定", "preferences", "settings")
+
+    _dialogs = [e for e in windows if _is_dialog(e)]
+    _usable_dialogs = [e for e in _dialogs if _usable(e[1])]
+    scope = "all"
+    if _usable_dialogs and len(_usable_dialogs) < len(windows):
+        # Set BN/BO: a usable dialog from a *different* app
+        # (leftover IBus-Anthy setup dialog over the IBus
+        # Setup main window) is contamination, not a modal
+        # over the target -- scoping to it blinded the run
+        # to the target rows for 7 prefs-explore steps.
+        # Only background windows owned by a dialog's app
+        # are inert; portal file-chooser dialogs (app is
+        # xdg-desktop-portal-* or NautilusFileChooser) still scope their caller.
+        _dlg_apps = {str(a or "").casefold()
+                     for a, _w, _r in _usable_dialogs}
+        _portal = any(_is_portal_file_chooser_win(a, w)
+                      for a, w, _r in _usable_dialogs)
+        _dlg_ids = {id(e) for e in _usable_dialogs}
+        _kept_bg = [e for e in windows
+                    if id(e) not in _dlg_ids
+                    and not _portal
+                    and str(e[0] or "").casefold()
+                    not in _dlg_apps
+                    and e[0]]
+        _scoped = _usable_dialogs + _kept_bg
+        if len(_scoped) < len(windows):
+            stats.modal_scoped_windows_dropped = \
+                len(windows) - len(_scoped)
+            stats.collapsed_wrappers += \
+                stats.modal_scoped_windows_dropped
+            windows = _scoped
+            scope = "dialog"
+    if not windows:
+        readiness = "no-window"
+    elif _dialogs and not _usable_dialogs:
+        readiness = "dialog-empty"
+    elif not any(_usable(w) for _a, w, _r in windows):
+        readiness = "shell-only"
+    else:
+        readiness = "ready"
+    stats.scope = scope
+    stats.readiness = readiness
     _counters = {}
     kept = [_short_ids(w, _counters) for _, w, *_ in windows]
     stats.kept_nodes = sum(1 for w in kept for _ in w.walk())
@@ -479,7 +710,93 @@ def convert(raw_windows, rev: int = 0, max_nodes: int = 400,
         1 for w in kept for n in w.walk()
         if n.kind in ("btn", "lnk", "chk") and n.n_actions == 0
         and not n.focusable)
-    return Snapshot(rev=rev, windows=tuple(kept)), stats
+    _apps = []
+    for _a in list(_scoped_apps) + [a for a, _w, *_ in windows]:
+        _a = " ".join(str(_a or "").split())
+        if _a and _a.casefold() not in {
+                x.casefold() for x in _apps}:
+            _apps.append(_a)
+    _apps = tuple(_apps[:8])
+    stats.apps = _apps
+    return Snapshot(rev=rev, windows=tuple(kept), scope=scope,
+                    readiness=readiness, apps=_apps), stats
+
+
+def _dedupe_cloned_tab_pages(node, stats):
+    """Drop libadwaita AdwViewStack ghost-cloned sibling tab panes.
+
+    GTK4/libadwaita AdwPreferencesDialog exposes every AdwPreferencesPage as
+    a SHOWING panel whose AT-SPI subtree clones the currently active page's
+    controls (e.g. System Monitor Preferences exposing the File Systems
+    checkboxes identically under Resources, Processes, and File Systems).
+    When a container holds >=2 sibling labelled grps matching sibling page-tab
+    buttons and all those grps have identical non-empty descendant control
+    signatures, keep only the active/focused tab's grp (else the first).
+    """
+    children = tuple(_dedupe_cloned_tab_pages(c, stats) for c in node.children)
+    tab_btns = [c for c in children
+                if c.kind == "btn" and c.role == "page tab" and c.label]
+    if len(tab_btns) >= 2:
+        tab_labels = {c.label for c in tab_btns}
+        page_grps = [c for c in children
+                     if c.kind == "grp" and c.label in tab_labels]
+        if len(page_grps) >= 2:
+            sigs = [
+                tuple(
+                    (d.kind, d.label) for d in g.walk()
+                    if d is not g and d.kind in (
+                        "btn", "chk", "sel", "txt", "scr", "lbl")
+                )
+                for g in page_grps
+            ]
+            if sigs[0] and all(s == sigs[0] for s in sigs[1:]):
+                focused_tabs = {c.label for c in tab_btns if c.focused}
+                keep_lbl = next(
+                    (g.label for g in page_grps if g.label in focused_tabs),
+                    page_grps[0].label,
+                )
+                kept_one = False
+                new_children = []
+                for c in children:
+                    if c in page_grps:
+                        if c.label == keep_lbl and not kept_one:
+                            new_children.append(c)
+                            kept_one = True
+                        else:
+                            _discard(stats, c)
+                    else:
+                        new_children.append(c)
+                children = tuple(new_children)
+    if len(children) == len(node.children) and all(
+            a is b for a, b in zip(children, node.children)):
+        return node
+    return replace(node, children=children)
+
+
+def _cap_duplicate_btns(node, stats, cap=3, _seen=None):
+    """Cap repeated same-label buttons per window (post-AB).
+
+    Text Editor tabs each carry a タブを閉じる button; a dozen
+    identical close buttons flood the snapshot and crowd out
+    the preferences controls.  Keep the first ``cap`` (focused
+    always kept), drop the rest as collapsed wrappers.
+    """
+    if _seen is None:
+        _seen = {}
+    kept = []
+    for c in node.children:
+        if c.kind == "btn" and c.label and not c.focused \
+                and not c.destructive:
+            n = _seen.get(c.label, 0) + 1
+            _seen[c.label] = n
+            if n > cap:
+                stats.collapsed_wrappers += 1
+                continue
+        kept.append(_cap_duplicate_btns(c, stats, cap, _seen))
+    if len(kept) == len(node.children) and all(
+            a is b for a, b in zip(kept, node.children)):
+        return node
+    return replace(node, children=tuple(kept))
 
 
 def _short_ids(node, counters):
@@ -563,7 +880,7 @@ def _prune_siblings(children, stats):
                     nxt, label=node.label,
                     destructive=nxt.destructive or bool(
                         nxt.kind in ("btn", "lnk")
-                        and _DESTRUCTIVE.search(node.label)))
+                        and _is_destructive_label(node.label)))
                 _discard(stats, node)
                 out.append(adopted)
                 i += 2
@@ -580,7 +897,7 @@ def _prune_siblings(children, stats):
                 node, label=nxt.label,
                 destructive=node.destructive or bool(
                     node.kind == "btn"
-                    and _DESTRUCTIVE.search(nxt.label)))
+                    and _is_destructive_label(nxt.label)))
             _discard(stats, nxt)
             out.append(adopted)
             i += 2
@@ -593,6 +910,150 @@ def _prune_siblings(children, stats):
         out.append(node)
         i += 1
     return out
+
+
+def _bind_switch_row(kind, name, children, stats, *,
+                     enabled, focused, focusable, n_actions,
+                     accessible_id=""):
+    """Parent label + child toggle binding (set U funnel).
+
+    AdwSwitchRow shape: a labelled row (btn/grp/list-item,
+    often focusable with n_actions=0) whose only control is
+    an unnamed chk/switch child, plus lbl title/subtitle
+    children.  Sibling label adoption only fires on exact
+    adjacency, so a subtitle lbl between title and toggle
+    left the chk unnamed; dead-grp pruning then dropped
+    the row entirely (raw + SHOWING, pruned out).  Bind:
+    the chk adopts the row label (parent name, else first
+    lbl) and inherits the row's focusable/n_actions when
+    it has none of its own, so the snapshot carries one
+    labelled, pressable chk.  Conservative: exactly one
+    unnamed chk and every other child a lbl; anything
+    else returns None and normal conversion proceeds.
+    Live candidate naming mirrors this in aios.live.
+    """
+    if kind == "chk" and name:
+        # AdwSwitchRow nested shape (status-shapes probe):
+        # outer switch labelled オン・オフの形状(O) na=0 wraps
+        # inner switch same label na=1 toggle + lbl subtitle.
+        # Keeping both makes generic toggle ambiguous (2 cands);
+        # collapse to the inner actionable toggle.
+        inner = [c for c in children if c.kind == "chk"]
+        others = [c for c in children if c not in inner]
+        if len(inner) == 1 and all(c.kind == "lbl" for c in others) \
+                and inner[0].label in ("", name):
+            for c in others:
+                _discard(stats, c)
+            t = inner[0]
+            return replace(
+                t, label=name,
+                enabled=enabled and t.enabled,
+                focused=focused or t.focused,
+                focusable=focusable or t.focusable,
+                n_actions=max(t.n_actions or 0, n_actions or 0)
+                or None,
+                accessible_id=t.accessible_id or accessible_id,
+                children=())
+        return None
+    if kind not in ("grp", "btn", "lnk"):
+        return None
+    # Labelled-switch row (subpage scroll probe): list item
+    # 副クリックの代替(S) wraps lbl + switch, both carrying
+    # the row label.  Collapse to the switch so one labelled
+    # chk survives instead of a btn/chk duplicate pair.
+    labelled = [c for c in children
+                if c.kind == "chk" and c.label]
+    if len(labelled) == 1:
+        others = [c for c in children if c is not labelled[0]]
+        t = labelled[0]
+        if all(c.kind == "lbl" for c in others) and \
+                name in ("", t.label):
+            for c in others:
+                _discard(stats, c)
+            return replace(
+                t, enabled=enabled and t.enabled,
+                focused=focused or t.focused,
+                focusable=focusable or t.focusable,
+                n_actions=t.n_actions if t.n_actions is not None
+                else n_actions,
+                accessible_id=t.accessible_id or accessible_id,
+                children=())
+    toggles = [c for c in children
+               if c.kind == "chk" and not c.label]
+    if len(toggles) != 1:
+        return None
+    others = [c for c in children if c is not toggles[0]]
+    if any(c.kind != "lbl" for c in others):
+        return None
+    label = name
+    if not label:
+        titles = [c for c in others
+                  if c.label and len(c.label) <= MAX_SHORT_LABEL]
+        if not titles:
+            return None
+        label = titles[0].label
+    if label.casefold() in _BOOL_CELL:
+        return None
+    for c in others:
+        _discard(stats, c)
+    t = toggles[0]
+    return replace(
+        t, label=label,
+        enabled=enabled and t.enabled,
+        focused=focused or t.focused,
+        focusable=focusable or t.focusable,
+        n_actions=t.n_actions if t.n_actions is not None
+        else n_actions,
+        accessible_id=t.accessible_id or accessible_id,
+        children=())
+
+
+def _bind_entry_row(kind, role, name, children, stats, *,
+                    enabled, focused, focusable, accessible_id=""):
+    """Collapse AdwEntryRow/AdwPasswordEntryRow wrapper rows to their inner txt.
+
+    Libadwaita AdwEntryRow inherits GtkListBoxRow (AT-SPI role ``list item``),
+    which converts to a focusable ``btn`` wrapper (often with doubled name like
+    ``"Description Description"``) around a single editable ``txt`` child
+    ``"Description"``.  Leaving the outer ``btn`` in the snapshot creates a
+    noisy non-actionable click target that distracts 3B operators.
+    Conservative: only collapses a ``list item`` wrapper whose sole control
+    child is one editable ``txt`` (plus optional ``lbl`` children) and whose
+    own label is empty, equals the txt label, or repeats it.
+    """
+    if role != "list item" or kind not in ("grp", "btn", "lnk"):
+        return None
+    entries = [c for c in children if c.kind == "txt" and not c.readonly]
+    if len(entries) != 1:
+        return None
+    others = [c for c in children if c is not entries[0]]
+    if any(c.kind != "lbl" for c in others):
+        return None
+    t = entries[0]
+    t_lbl = (t.label or "").strip()
+    p_lbl = (name or "").strip()
+    if t_lbl and p_lbl:
+        norm_t = t_lbl.casefold()
+        norm_p = " ".join(p_lbl.split()).casefold()
+        if norm_p not in (norm_t, f"{norm_t} {norm_t}"):
+            return None
+    label = t_lbl or p_lbl
+    if not label:
+        titles = [c for c in others if c.label and len(c.label) <= MAX_SHORT_LABEL]
+        if titles:
+            label = titles[0].label
+    for c in others:
+        _discard(stats, c)
+    stats.collapsed_wrappers += 1
+    return replace(
+        t,
+        label=label,
+        enabled=enabled and t.enabled,
+        focused=focused or t.focused,
+        focusable=focusable or t.focusable,
+        accessible_id=t.accessible_id or accessible_id,
+        children=(),
+    )
 
 
 def _scroll_range(raw):
@@ -615,7 +1076,7 @@ def _scroll_range(raw):
 
 
 def _convert(raw, path, stats, max_nodes, budget=None,
-             parent_role=""):
+             parent_role="", parent_disabled=False):
     if budget is None:
         budget = {"items": 0, "max_items": MAX_ITEMS}
     stats.raw_nodes += 1
@@ -638,17 +1099,23 @@ def _convert(raw, path, stats, max_nodes, budget=None,
         stats.truncated = True
         return None
 
-    kind = kind_for(role, _states(raw))
+    kind = kind_for(role, _states(raw), raw.get("actions") or ())
     full_name = " ".join(str(raw.get("name") or "").split())
     name = _short_label(full_name, stats)
     secret = role == "password text"
     focusable = "focusable" in states
+    # Explicit "disabled" state (injected by AtspiProvider when a live
+    # GTK4 toolkit reports sensitive widgets elsewhere in the window
+    # while this interactive widget lacks sensitive/enabled) propagates
+    # down to descendants (e.g. AdwSwitchRow -> inner GtkSwitch).
+    explicit_disabled = parent_disabled or ("disabled" in states)
     # Focusable implies operable even without SENSITIVE: the
     # screen-blank combo row reports FOCUSABLE/SHOWING/VISIBLE
     # only, and treating it as disabled excluded the very sel
     # the task must change.  Same for AdwActionRow buttons.
-    enabled = ("enabled" in states or "sensitive" in states
-               or focusable or not states)
+    enabled = (not explicit_disabled
+               and ("enabled" in states or "sensitive" in states
+                    or focusable or not states))
     # Selected page tab / sidebar row reads as focus in the line
     # format: it is the current tab/panel, which is exactly what
     # distinguishes one タブを閉じる / sidebar entry from its
@@ -670,7 +1137,8 @@ def _convert(raw, path, stats, max_nodes, budget=None,
     children = []
     for j, child in enumerate(raw.get("children") or ()):
         node = _convert(child, path + (j,), stats, max_nodes, budget,
-                        parent_role=role)
+                        parent_role=role,
+                        parent_disabled=explicit_disabled)
         if node is not None:
             children.append(node)
 
@@ -679,8 +1147,28 @@ def _convert(raw, path, stats, max_nodes, budget=None,
     # and cap the total so a big folder cannot flood the prompt.
     # Combo-box options are presentation, exempt (folded below).
     if role in _ITEM_ROLES and parent_role != "combo box":
+        # GTK4 Zenity GtkColumnView checklist/radiolist puts an unnamed
+        # check box / radio button inside an unnamed table cell; keep and
+        # unwrap it so _merge_checklist_rows merges [toggle, label].
+        if role == "table cell" and not name and len(children) == 1:
+            _sole = children[0]
+            if _sole.kind == "chk" and not _sole.label:
+                return _sole
+            if _sole.role == "radio button" and not _sole.label:
+                _raw_ch = (raw.get("children") or ())[0] if raw.get("children") else {}
+                _rst = _states(_raw_ch) if isinstance(_raw_ch, dict) else set()
+                return replace(_sole, kind="chk",
+                               checked=("checked" in _rst or "pressed" in _rst))
+        # Subpage scroll probe 2026-12-18: the クリック支援
+        # group wraps each switch row in an UNNAMED outer
+        # list item; the label/switch sit two panels deep.
+        # Direct-child-only labelling discarded the whole
+        # subtree (副クリックの代替 raw+SHOWING, pruned), so
+        # any labelled descendant counts.
         labelled = bool(name) or kind == "chk" or any(
-            c.kind == "lbl" and c.label for c in children)
+            (d.label and d.kind in ("lbl", "chk", "btn"))
+            or d.kind == "chk"
+            for c in children for d in c.walk())
         if not labelled:
             for c in children:
                 _discard(stats, c)
@@ -723,6 +1211,7 @@ def _convert(raw, path, stats, max_nodes, budget=None,
             options.append(o)
     options = tuple(options)
     scroll = scroll_max = 0
+    val_min = val_max = val_cur = None
     if kind == "sel":
         # AdwComboRow shape: name is the field label and the
         # current selection is a descendant list-item ("5 分").
@@ -767,8 +1256,20 @@ def _convert(raw, path, stats, max_nodes, budget=None,
                 value = value[:MAX_TXT_VALUE - 1] + "…"
     elif kind == "scr":
         scroll, scroll_max = _scroll_range(raw)
+        if role == "slider" and raw.get("max_value") is not None:
+            try:
+                lo = float(raw.get("min_value") or 0.0)
+                hi = float(raw["max_value"])
+                if hi > lo:
+                    val_min, val_max = lo, hi
+                    if raw.get("value") is not None:
+                        val_cur = float(raw["value"])
+                    else:
+                        val_cur = lo
+            except (TypeError, ValueError):
+                val_min = val_max = val_cur = None
         value = None
-        if scroll_max <= 0:
+        if scroll_max <= 0 and (val_min is None or val_max is None):
             for c in children:
                 _discard(stats, c)
             stats.pruned_dead_scr += 1
@@ -796,7 +1297,37 @@ def _convert(raw, path, stats, max_nodes, budget=None,
                 and not c.destructive and c.enabled:
             _discard(stats, c)  # clear/search icon; set verb covers it
             continue
+        if kind == "btn" and c.kind == "txt" and c.readonly \
+                and not c.label and not c.children:
+            # Decorative readonly preview inside a button (e.g.
+            # Text Editor theme swatch "XXXX..." cards).
+            _discard(stats, c)
+            continue
         folded.append(c)
+    n_actions = None
+    if raw.get("n_actions") is not None:
+        try:
+            n_actions = int(raw["n_actions"])
+        except (TypeError, ValueError):
+            n_actions = None
+    elif raw.get("actions") is not None:
+        n_actions = len(raw.get("actions") or ())
+    # Bind before sibling pruning: subtitle lbl adjacent to
+    # the toggle would otherwise be adopted as its label,
+    # ahead of the row title.
+    bound = _bind_switch_row(
+        kind, name, folded, stats, enabled=enabled,
+        focused=focused, focusable=focusable,
+        n_actions=n_actions,
+        accessible_id=str(raw.get("accessible_id") or ""))
+    if bound is not None:
+        return bound
+    bound_entry = _bind_entry_row(
+        kind, role, name, folded, stats, enabled=enabled,
+        focused=focused, focusable=focusable,
+        accessible_id=str(raw.get("accessible_id") or ""))
+    if bound_entry is not None:
+        return bound_entry
     children = _prune_siblings(folded, stats)
 
     # Drop only static text: an empty, unnamed, non-editable txt is
@@ -835,14 +1366,6 @@ def _convert(raw, path, stats, max_nodes, budget=None,
             _discard(stats, c)
         return None
 
-    n_actions = None
-    if raw.get("n_actions") is not None:
-        try:
-            n_actions = int(raw["n_actions"])
-        except (TypeError, ValueError):
-            n_actions = None
-    elif raw.get("actions") is not None:
-        n_actions = len(raw.get("actions") or ())
     stats.kept_nodes += 1
     return Node(
         id=_PREFIX[kind] + "-" + "-".join(str(p) for p in path),
@@ -860,12 +1383,18 @@ def _convert(raw, path, stats, max_nodes, budget=None,
         # long prose label must still flag.  `name` covers a label
         # adopted from a child lbl when the node itself was unnamed.
         destructive=bool(kind in ("btn", "lnk")
-                         and _DESTRUCTIVE.search(f"{full_name} {name}")),
+                         and _is_destructive_label(f"{full_name} {name}")),
         readonly=readonly,
         children=tuple(children),
         n_actions=n_actions,
         focusable=focusable,
         role=role,
+        accessible_id=str(raw.get("accessible_id") or ""),
+        val_min=val_min,
+        val_max=val_max,
+        val_cur=val_cur,
+        has_popup=bool(states & {"has popup", "has-popup"}),
+        description=" ".join(str(raw.get("description") or "").split()),
     )
 
 
@@ -880,13 +1409,24 @@ def _is_actionable(node) -> bool:
         node.kind not in ("btn", "lnk", "chk") or node.pressable)
 
 def _drop_dead_grps(node, stats=None):
-    """Drop grp subtrees with no actionable descendant (shell chrome)."""
+    """Drop grp subtrees with no actionable descendant (shell chrome).
+
+    Switch-row retention: a labelled chk descendant is kept
+    even when it is not pressable (n_actions=0, not
+    focusable) -- dropping it erased exactly the toggle
+    the task named (set U high-contrast/ambient funnel:
+    raw + SHOWING, pruned out).  The retained chk stays
+    out of the grammar (pressable gate) but rules/native
+    routing and the funnel can see it.
+    """
     children = tuple(c for c in (_drop_dead_grps(c, stats)
                                  for c in node.children)
                      if c is not None)
     node = replace(node, children=children)
     if node.kind == "grp" and not any(
-            _is_actionable(n) for n in node.walk()):
+            _is_actionable(n)
+            or (n.kind == "chk" and n.label)
+            for n in node.walk()):
         if stats is not None:
             stats.collapsed_wrappers += 1
         return None

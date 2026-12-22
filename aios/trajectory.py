@@ -177,6 +177,13 @@ def snapshot_record(snapshot: Snapshot,
             rec["enabled"] = False
         if node.focused:
             rec["focused"] = True
+        if getattr(node, "accessible_id", ""):
+            # Set CK: aid attribution (CJ show-map flip could
+            # not be attributed to aid vs pack label because
+            # trajectory dropped accessible_id).  Internal
+            # identifier, never shown to the model.
+            rec["accessible_id"] = redact_text(
+                node.accessible_id, known)
         if node.secret:
             rec["secret"] = True
         if node.destructive:
@@ -341,7 +348,8 @@ def make_step_event(*, task: str, step: int, before: Snapshot,
                     verdict: str, tags: Sequence[str],
                     secrets: Iterable[str] = (),
                     secret_node_ids: Iterable[str] = (),
-                    rule_name: str = "") -> dict:
+                    rule_name: str = "",
+                    rule_reason: str = "") -> dict:
     known = set(secrets)
     ids = set(secret_node_ids) | secret_ids(before)
     if after is not None:
@@ -361,6 +369,11 @@ def make_step_event(*, task: str, step: int, before: Snapshot,
         "verdict": verdict,
         "tags": list(tags),
         "rule": rule_name or None,
+        # Set CK: identification attribution (dialog-row
+        # via aid/label/containment/...) lives in the rule
+        # reason; without it a flip cannot be attributed.
+        "rule_reason": (redact_text(rule_reason, known)
+                        if rule_reason else None),
     }
 
 

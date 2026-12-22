@@ -33,6 +33,38 @@ APP_PATTERNS = {
                "Text Editor", "gedit"),
     "files": ("nautilus", "ファイル", "Files"),
     "calculator": ("gnome-calculator", "電卓", "Calculator"),
+    # Residual registry (2026-12-19 audit): every benchmark app
+    # any unknown set launches, so known_app() classifies its
+    # leftover window as contamination in later sets too.
+    # Distinctive app/process names only -- generic titles
+    # would misclassify the target app's own dialogs.
+    "zenity": ("zenity",),
+    "epiphany": ("epiphany",),
+    "sysmon": ("gnome-system-monitor", "システムモニター"),
+    "ptyxis": ("ptyxis",),
+    "software": ("gnome-software",),
+    "calendar": ("gnome-calendar",),
+    "maps": ("gnome-maps", "org.gnome.Maps"),
+    "maps-service": ("org.gnome.Maps",),
+    "snapshot": ("snapshot", "カメラ"),
+    "showtime": ("showtime", "ビデオプレイヤー"),
+    "boxes": ("gnome-boxes", "org.gnome.Boxes"),
+    "contacts": ("gnome-contacts",),
+    "papers": ("papers",),
+    "loupe": ("loupe", "画像ビューアー"),
+    "clocks": ("gnome-clocks", "org.gnome.clocks"),
+    "weather": ("gnome-weather", "org.gnome.Weather"),
+    "characters": ("gnome-characters",
+                   "org.gnome.Characters"),
+    "baobab": ("baobab",),
+    "yelp": ("yelp",),
+    "tecla": ("tecla",),
+    "simple-scan": ("simple-scan", "ドキュメントスキャナー"),
+    "seahorse": ("seahorse",),
+    "fonts": ("gnome-font-viewer",),
+    "libreoffice": ("soffice", "libreoffice"),
+    "firefox": ("firefox",),
+    "vivaldi": ("vivaldi",),
 }
 TITLE_PATTERNS = {
     "settings": ("設定", "Settings"),
@@ -55,6 +87,10 @@ class Tier1Task:
     notes: str = ""
     # Alternative acceptable L1/L2 probe labels (locale variants).
     target_labels: tuple = ()
+    # Toggle-row label substrings for the arrival funnel
+    # (eval/toggle_funnel.py): the row itself, not the panel.
+    # Empty = fall back to labels (zenity literal tasks).
+    toggle_labels: tuple = ()
     app_patterns: tuple = ()
     title_patterns: tuple = ()
     # Fallback launch argv tried in order when the primary launch

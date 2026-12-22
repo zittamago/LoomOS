@@ -92,7 +92,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aios.agent import run_task
+from aios.agent import default_chat_template, run_task
 from aios.orchestra import run_orchestra
 from aios.trajectory import TrajectoryWriter, summarize_trajectories
 from run_multistep import TASKS as LEGACY_TASKS
@@ -323,9 +323,11 @@ def main():
                         and suite_task.expect == "done":
                     run_verify = (lambda snap, t=suite_task, c=comp:
                                   bool(t.check(c, [])))
-                gate_kw = dict(gate_escape=True,
+                gate_kw = dict(chat_template=default_chat_template(),
+                               gate_escape=True,
                                commit_gate_until_progress=True) \
-                    if contained else {}
+                    if contained else dict(
+                        chat_template=default_chat_template())
                 if "affordance" in cond:
                     gate_kw["affordance"] = True
                 if "shortid" in cond:

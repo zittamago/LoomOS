@@ -203,7 +203,7 @@ from typing import Callable, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aios.agent import run_task
+from aios.agent import default_chat_template, run_task
 from aios.compositor import MockCompositor
 from aios.model import Node
 from aios.orchestrator import compress_context, validate_memo
@@ -1523,7 +1523,8 @@ def _gui_segment(task, comp, root, model, prompt, *, rule_layer,
         # destination, not a weak verb).
         weak_transition_gate=task.predicted_check is not None,
         weak_transition_ids=frozenset(task.stage_gate_ids),
-        predicted_verify=predicted, **V3_GATES)
+        predicted_verify=predicted,
+        chat_template=default_chat_template(), **V3_GATES)
 
 
 def _run_gui(task, condition, models, root):

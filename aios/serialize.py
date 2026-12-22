@@ -42,12 +42,35 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from typing import Callable, Optional
 
 from .model import Node, Snapshot
 
 ACTIONABLE_KINDS = ("btn", "lnk", "txt", "sel", "chk", "scr")
 ANCHOR_MAX_LEVELS = 2
 ANCHOR_MAX_CHARS = 12
+_GENERIC_DISPLAY_AIDS = frozenset({
+    "suffixes", "prefixes", "enable_switch", "switch", "toggle",
+    "row", "button", "check", "label", "listbox", "main_listbox",
+    "header", "box", "content", "split_view", "banner", "description",
+})
+
+
+def _fmt_num(v: float) -> str:
+    return f"{v:g}"
+
+
+def _useful_aid(aid: str) -> str:
+    """Return a compact, non-generic AccessibleId for model disambiguation."""
+    if not aid:
+        return ""
+    if aid.startswith("___object_") or aid.startswith("Adw") \
+            or aid.startswith("Gtk") or aid.startswith("Cc"):
+        return ""
+    if aid.casefold() in _GENERIC_DISPLAY_AIDS:
+        return ""
+    clean = re.sub(r"\s+", "_", aid.strip())
+    return clean[:32]
 
 
 def _quote(text: str) -> str:
@@ -98,7 +121,8 @@ def _anchor(node: Node, ancestors: tuple[Node, ...],
     return " @" + ">".join(parts) if parts else ""
 
 
-def _node_line(node: Node, depth: int, anchor: str = "") -> str:
+def _node_line(node: Node, depth: int, anchor: str = "",
+               show_aid: bool = False) -> str:
     parts = ["  " * depth + node.kind, node.id, _quote(node.label)]
     if node.kind in ("txt", "sel"):
         parts.append("=" + _quote("***" if node.secret else (node.value or "")))
@@ -107,7 +131,14 @@ def _node_line(node: Node, depth: int, anchor: str = "") -> str:
     if node.kind == "chk":
         parts.append("on" if node.checked else "off")
     if node.kind == "scr":
-        parts.append(f"{node.scroll}/{node.scroll_max}")
+        if node.val_min is not None and node.val_max is not None:
+            cur = node.val_min if node.val_cur is None else node.val_cur
+            parts.append(
+                f"={_fmt_num(cur)} "
+                f"[{_fmt_num(node.val_min)}..{_fmt_num(node.val_max)}]"
+            )
+        else:
+            parts.append(f"{node.scroll}/{node.scroll_max}")
     if node.focused:
         parts.append("focus")
     if node.readonly:
@@ -118,6 +149,10 @@ def _node_line(node: Node, depth: int, anchor: str = "") -> str:
         parts.append("disabled")
     if node.destructive:
         parts.append("!")
+    if show_aid and node.kind in ACTIONABLE_KINDS:
+        aid = _useful_aid(node.accessible_id)
+        if aid:
+            parts.append(f"#{aid}")
     return " ".join(parts) + anchor
 
 
@@ -126,23 +161,162 @@ def _is_collapsible_grp(node: Node) -> bool:
             and len(node.children) == 1)
 
 
+def _collect_where_parts(snapshot: Snapshot) -> tuple[str, list[str], str, str]:
+    """Extract deterministic, app-agnostic orientation cues from ``snapshot``.
+
+    Returns ``(location_path, tab_items, active_tab, scroll_str)``:
+      - ``location_path``: e.g. ``Settings > Mouse & Touchpad > Mouse`` or
+        ``System Monitor > [dialog: Preferences] > File Systems``
+      - ``tab_items``: page-tab labels with ``*`` prefix on the active tab
+      - ``active_tab``: active tab label if any
+      - ``scroll_str``: e.g. ``0/562`` when a scrollable container exists
+    """
+    if not snapshot.windows:
+        app_s = ", ".join(snapshot.apps) if snapshot.apps else "none"
+        return (f"{app_s} ({snapshot.readiness})", [], "", "")
+
+    win = next((w for w in snapshot.windows if w.focused), snapshot.windows[0])
+    win_lbl = (win.label or "").strip()
+    if not win_lbl and snapshot.apps:
+        win_lbl = snapshot.apps[0]
+    if not win_lbl:
+        win_lbl = "Window"
+
+    # Collect page-tab buttons anywhere in the active window (bottom/top tabs).
+    tab_nodes = [n for n in win.walk()
+                 if n.kind == "btn" and n.role == "page tab" and n.label]
+    tab_items: list[str] = []
+    active_tab = ""
+    seen_tabs: set[str] = set()
+    for tn in tab_nodes:
+        if tn.label in seen_tabs:
+            continue
+        seen_tabs.add(tn.label)
+        if tn.focused:
+            active_tab = tn.label
+            tab_items.append(f"*{tn.label}")
+        else:
+            tab_items.append(tn.label)
+
+    # Detect active sidebar category (grp with >=4 btn children, one focused)
+    # and active top-level content group(s).
+    sidebar_cat = ""
+    content_panes: list[str] = []
+    sidebar_grps: set[int] = set()
+    for n in win.walk():
+        if n.kind == "grp":
+            direct_btns = [c for c in n.children if c.kind == "btn" and c.label]
+            if len(direct_btns) >= 5:
+                foc = next((b for b in direct_btns if b.focused), None)
+                if foc is not None:
+                    sidebar_cat = foc.label
+                    sidebar_grps.add(id(n))
+                    break
+
+    # Walk top-level labelled grp children (skipping sidebar grp) to identify
+    # current panel / subpage / view (e.g. Calendar > "Week", Settings > "Power"
+    # > "General", Preferences > "Resources").
+    def _first_content_grps(node: Node, depth: int = 0) -> None:
+        if depth > 3 or len(content_panes) >= 2:
+            return
+        for c in node.children:
+            if c.kind != "grp" or id(c) in sidebar_grps:
+                continue
+            lbl = (c.label or "").strip()
+            if lbl and lbl != win_lbl and lbl != sidebar_cat \
+                    and lbl not in content_panes:
+                # Skip pure container labels that merely wrap the sidebar
+                if not any(id(d) in sidebar_grps for d in c.walk()):
+                    content_panes.append(lbl)
+                    _first_content_grps(c, depth + 1)
+                    if len(content_panes) >= 2:
+                        return
+            elif not lbl or lbl == win_lbl or lbl == sidebar_cat:
+                _first_content_grps(c, depth + 1)
+
+    _first_content_grps(win)
+
+    # Detect scroll position on the main content scrollbar (not float sliders!).
+    scroll_str = ""
+    for n in win.walk():
+        if n.kind == "scr" and n.val_min is None and n.scroll_max > 0:
+            # Prefer a content scrollbar over a sidebar scrollbar when multiple exist
+            scroll_str = f"{n.scroll}/{n.scroll_max}"
+
+    parts: list[str] = [win_lbl]
+    if snapshot.scope == "dialog":
+        if win_lbl.casefold() not in ("preferences", "settings", "設定", "環境設定"):
+            parts.append("[dialog]")
+        else:
+            parts[-1] = f"[dialog: {win_lbl}]"
+    if sidebar_cat and sidebar_cat not in parts:
+        parts.append(sidebar_cat)
+    for cp in content_panes:
+        if cp not in parts:
+            parts.append(cp)
+    if active_tab and active_tab not in parts:
+        parts.append(active_tab)
+
+    return (" > ".join(parts), tab_items, active_tab, scroll_str)
+
+
+def format_where_line(
+    snapshot: Snapshot,
+    *,
+    trail: Optional[tuple[str, ...]] = None,
+    flipped: Optional[str] = None,
+    in_menu: bool = False,
+) -> str:
+    """Build a compact ``!where: ...`` orientation line for unknown-app grounding."""
+    loc, tabs, _active_tab, scroll_str = _collect_where_parts(snapshot)
+    if in_menu and "[menu]" not in loc:
+        loc = f"{loc} > [menu]"
+    segs = [f"!where: {loc}"]
+    if len(tabs) >= 2:
+        segs.append("tabs: [" + ", ".join(tabs[:6]) + "]")
+    if scroll_str:
+        segs.append(f"scroll: {scroll_str}")
+    if flipped:
+        segs.append(f"flipped: {flipped}")
+    if trail and len(trail) >= 2:
+        segs.append("trail: " + " -> ".join(trail[-4:]))
+    return " | ".join(segs)
+
+
 def to_lines(snapshot: Snapshot, collapse_unfocused: bool = False,
-             anchors: bool = True) -> str:
+             anchors: bool = True, show_aid: bool = False,
+             where_line: str = "") -> str:
     lines = [f"@rev {snapshot.rev}"]
+    if where_line:
+        lines.append(where_line)
+    if snapshot.scope != "all":
+        lines.append(f"!scope: {snapshot.scope}")
+    if snapshot.readiness != "ready":
+        lines.append(f"!readiness: {snapshot.readiness}")
+        # Empty/not-ready only: which application this empty
+        # snapshot belongs to (set BF).  Ready snapshots pay
+        # no token cost -- window titles already identify it.
+        if snapshot.apps:
+            lines.append("!apps: " + ", ".join(snapshot.apps))
     counts = _label_counts(snapshot) if anchors else Counter()
+    # Only collapse unfocused background windows when at least one window in
+    # the snapshot actually holds focus.  On Wayland (Mutter focus-stealing
+    # prevention), a freshly launched target app is often the sole window in
+    # the snapshot with focused=False; collapsing it blinded the model completely.
+    has_focused_win = any(w.focused for w in snapshot.windows)
 
     def emit(node: Node, depth: int,
              ancestors: tuple[Node, ...]) -> None:
         if _is_collapsible_grp(node):
             emit(node.children[0], depth, ancestors + (node,))
             return
-        if collapse_unfocused and node.kind == "win" and not node.focused:
+        if collapse_unfocused and has_focused_win and node.kind == "win" and not node.focused:
             lines.append(_node_line(node, depth) + " (collapsed)")
             return
         anchor = (_anchor(node, ancestors, counts,
                               len(snapshot.windows))
                       if anchors else "")
-        lines.append(_node_line(node, depth, anchor))
+        lines.append(_node_line(node, depth, anchor, show_aid=show_aid))
         for child in node.children:
             emit(child, depth + 1, ancestors + (node,))
 
@@ -168,7 +342,8 @@ def token_ratio(snapshot: Snapshot) -> float:
     return estimate_tokens(to_lines(snapshot)) / estimate_tokens(to_json(snapshot))
 
 
-def _flat(snapshot: Snapshot, anchors: bool = True) -> dict[str, str]:
+def _flat(snapshot: Snapshot, anchors: bool = True,
+          show_aid: bool = False) -> dict[str, str]:
     """id -> rendered line (depth 0, with anchor), for diffing."""
     out: dict[str, str] = {}
     counts = _label_counts(snapshot) if anchors else Counter()
@@ -178,7 +353,7 @@ def _flat(snapshot: Snapshot, anchors: bool = True) -> dict[str, str]:
             anchor = (_anchor(node, ancestors, counts,
                               len(snapshot.windows))
                       if anchors else "")
-            out[node.id] = _node_line(node, 0, anchor)
+            out[node.id] = _node_line(node, 0, anchor, show_aid=show_aid)
         for child in node.children:
             emit(child, ancestors + (node,))
 
@@ -200,7 +375,8 @@ def _focus_line(snapshot: Snapshot, flat: dict[str, str]) -> str:
 
 
 def to_diff_lines(prev: Snapshot, curr: Snapshot,
-                  anchors: bool = True) -> str:
+                  anchors: bool = True, show_aid: bool = False,
+                  where_line: str = "") -> str:
     """Diff-first snapshot: what changed since ``prev``, first.
 
     Prefill cost is the dominant per-step cost on CPU, so after the
@@ -221,10 +397,18 @@ def to_diff_lines(prev: Snapshot, curr: Snapshot,
     Callers should fall back to a full snapshot periodically / on
     error to resync the model (see ``to_diff_first_lines``).
     """
-    old, new = _flat(prev, anchors), _flat(curr, anchors)
+    old, new = _flat(prev, anchors, show_aid=show_aid), _flat(curr, anchors, show_aid=show_aid)
     lines = [f"@rev {curr.rev} (diff from @{prev.rev}; "
-             "unchanged nodes omitted)",
-             "!changed:"]
+             "unchanged nodes omitted)"]
+    if where_line:
+        lines.append(where_line)
+    if curr.scope != "all":
+        lines.append(f"!scope: {curr.scope}")
+    if curr.readiness != "ready":
+        lines.append(f"!readiness: {curr.readiness}")
+        if curr.apps:
+            lines.append("!apps: " + ", ".join(curr.apps))
+    lines.append("!changed:")
     added = [f"+ {line}" for node_id, line in new.items()
              if node_id not in old]
     changed = [f"~ {line}" for node_id, line in new.items()
@@ -241,7 +425,9 @@ def to_diff_lines(prev: Snapshot, curr: Snapshot,
 
 def to_diff_first_lines(prev: Snapshot | None, curr: Snapshot,
                         collapse_unfocused: bool = False,
-                        anchors: bool = True) -> str:
+                        anchors: bool = True,
+                        show_aid: bool = False,
+                        where_line: str = "") -> str:
     """Stateless presentation: diff header, then the full tree.
 
     With no ``prev`` (first step) this is just ``to_lines``.  The
@@ -249,9 +435,13 @@ def to_diff_first_lines(prev: Snapshot | None, curr: Snapshot,
     already carries the rev -- and replaced by ``!full:``.
     """
     full = to_lines(curr, collapse_unfocused=collapse_unfocused,
-                    anchors=anchors)
+                    anchors=anchors, show_aid=show_aid,
+                    where_line="")
     if prev is None:
-        return full
+        return to_lines(curr, collapse_unfocused=collapse_unfocused,
+                        anchors=anchors, show_aid=show_aid,
+                        where_line=where_line)
     body = full.split("\n", 1)[1] if "\n" in full else ""
-    diff = to_diff_lines(prev, curr, anchors=anchors)
+    diff = to_diff_lines(prev, curr, anchors=anchors, show_aid=show_aid,
+                         where_line=where_line)
     return diff + "\n!full:\n" + body if body else diff

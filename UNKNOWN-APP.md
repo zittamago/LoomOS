@@ -869,3 +869,1077 @@ Next shapes: checklist row-state probe (space/selection),
 portal chooser native bypass (file-direct / GtkFileChooser
 non-portal launch), touchpad/power allowlist+intent or
 settings-row activation.
+
+## Set N (post-M shapes, fresh): no-pack 1/8, with-pack 6/8
+
+Post-M implemented, no app-specific hacks, orchestra files
+untouched: checklist btn row-state (act item -> key Space
+once -> act OK, history-guarded), allowlist family
+expansion for pack probe (touchpad tap-and-drag/
+tap-and-drag-lock/edge-scrolling, power idle-dim/
+ambient-enabled, sound allow-volume-above-100-percent,
+wm auto-raise, mutter workspaces-only-on-primary/
+attach-modal-dialogs, a11y universal-access-status --
+bool/enum only, intent mapping stays pack data, pack
+cannot widen allowlist). 727 tests + preflight OK
+(local and dynabook).
+
+Frozen `eval/unknown_n_tasks.py` SHA-256 e0ebb3d1...
+(unchanged on dynabook), zip `91116028...` SHA-verified
+local/7820/dynabook, dynabook 3B CPU `-ngl 0 -t 8`,
+2026-12-17 17:04 JST start, EXIT:0 / PROBE-EXIT:0
+(1 pack) / EXIT2:0, llama-server stopped (0 procs),
+toolkit-accessibility false before/after, all five
+gsettings keys restored to pre-run values, 7820 lock
+removed, gemini folders untouched, ssh `-n` throughout.
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-eta | ✗ 8/3 L3 | ✗ 8/3 L3 |
+| touchpad-tap-and-drag-on-n | ✗ 0/4 L4 | ✓ 0/2 native |
+| power-idle-dim-on-n | ✗ 11/4 L4 | ✓ 0/2 native |
+| sound-volume-above-100-on | ✗ 8/3 L4 | ✓ 0/2 native |
+| wm-auto-raise-on | ✗ 11/3 L4 | ✓ 0/2 native |
+| mutter-workspaces-primary-on | ✗ 12/3 L4 | ✓ 0/2 native |
+| zenity-font-ok | ✗ 8/0 L1 | ✗ 8/0 L1 |
+| zenity-entry-hide-text | ✓ 1/2 dialog-entry | ✓ 1/2 |
+
+Reading: pack value +5/8, the largest yet, and exactly
+the five probed gsettings tasks (touchpad/power retest
+plus fresh sound/wm/mutter), all decode-0 native. The
+allowlist family expansion converted M's touchpad/power
+L4 failures and three fresh settings surfaces in one
+probe. No-pack settings all L4 (menu-item /
+preferences-shortcut loops, grab_focus refusal), so
+this is setup-probe determinism, not GUI operation.
+Checklist still fails both conditions: dialog-checklist
+fired 3x (act item, key Space, act OK in history) but
+backend never contained eta and the model then
+done/fail-looped -- Space does not toggle the zenity
+row either; shape still open, next probe is row
+selection state / double-act / type-ahead. Font
+selection L1 both (target not observed, no rule fired).
+Entry hide-text passed both via dialog-entry (1 dec).
+Series: A 0/8 -> B 0/8 -> C 1/8 -> D 1/8 nominal ->
+E 2/8 -> F 0/8 / 3/8 pack -> G 5/8 / 8/8 pack (F
+surfaces) -> H 2/8 / 2/8 pack -> I 3/8 / 6/8 pack ->
+J 4/8 / 5/8 pack -> K 3/8 / 5/8 pack -> L 4/8 / 4/8
+pack -> M 3/8 / 2/8 pack -> N 1/8 / 6/8 pack (fresh).
+Raw logs on dynabook: `~/aios-unknown-n-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr/run logs,
+pack in `~/aios-n-packs/`.
+Next shapes: checklist row toggle probe, font-chooser
+observation, GUI transition map in setup-pack (pack
+gain so far is gsettings-native only).
+
+## Set O (transition map + checklist probe, fresh): no-pack 0/8, with-pack 2/8
+
+Post-N implemented, no app-specific hacks, orchestra files
+untouched: GUI transition map in setup-pack
+(`TransitionRule` trigger->reveals, strict validation,
+`pack-transition` navigation rule), 1-hop probe
+(`eval/probe_transition.py`: press triggers and diff
+SHOWING labels; sidebar press does not switch panels via
+AT-SPI, so `--panels` deep-link mode records each panel's
+showing labels as reveals for its sidebar trigger --
+13 transitions probed on dynabook, incl. 情報 ->
+"Fedora Linux 45 (Workstation Edition)"), checklist toggle
+probe (`eval/probe_checklist.py`: act / select / focus /
+Space / column keys / cell act all fail to toggle the
+zenity row; check box is unnamed, checkable, focusable,
+no AT-SPI actions, extents origin 0,0 -- shape still
+open), allowlist families privacy/calendar/datetime/
+location/media-handling (pack-probeable bool only).
+737 tests + preflight OK (local and dynabook).
+
+Frozen `eval/unknown_o_tasks.py` SHA-256 7d8fc2ad...
+(unchanged on dynabook), zip `d3115142...` SHA-verified
+local/7820/dynabook, dynabook 3B CPU `-ngl 0 -t 8`,
+EXIT:0 / PROBE-EXIT:0 / EXIT2:0, llama-server stopped,
+toolkit-accessibility false before/after, all gsettings
+keys restored to pre-run values, 7820 lock removed,
+gemini folders untouched, ssh `-n` throughout.
+(One relative-path files/write probe briefly created two
+own files under gemini-pc-bridge\aios\ and immediately
+deleted them; no other files touched.)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-theta | ✗ 8/3 L3 | ✗ 8/3 L3 |
+| zenity-radiolist-beta | ✗ 7/3 L3 | ✗ 7/3 L3 |
+| privacy-remember-recent-off | ✗ 4/0 L3 | ✓ 0/2 native |
+| calendar-show-weekdate-on | ✗ 3/3 L1 | ✗ 0/5 pack-transition |
+| datetime-automatic-timezone-on | ✗ 7/1 L1 | ✓ 0/2 native |
+| location-enabled-on | ✗ 4/0 L3 | ✗ 0/5 pack-transition |
+| zenity-calendar-ok | ✗ 8/1 L3 | ✗ 8/1 L3 |
+| settings-about-copy-fedora | ✗ 6/0 L3 | ✗ 0/3 pack-transition |
+
+Reading: pack +2/8, exactly the two native intent
+matches (privacy/datetime, decode-0). Transition map
+fired (calendar/location/about, decode 0) but sidebar
+press does not switch panels through the live actuator,
+so navigation knowledge alone does not close GUI tasks --
+same actuator wall as the probe. Calendar/location
+native intent terms missed ("show weekdate" vs task
+"show week date"; "enabled" vs "location services").
+Checklist/radiolist/calendar zenity shapes remain open.
+Series: A 0/8 -> B 0/8 -> C 1/8 -> D 1/8 nominal ->
+E 2/8 -> F 0/8 / 3/8 pack -> G 5/8 / 8/8 pack (F
+surfaces) -> H 2/8 / 2/8 pack -> I 3/8 / 6/8 pack ->
+J 4/8 / 5/8 pack -> K 3/8 / 5/8 pack -> L 4/8 / 4/8
+pack -> M 3/8 / 2/8 pack -> N 1/8 / 6/8 pack ->
+O 0/8 / 2/8 pack (fresh).
+Raw logs on dynabook: `~/aios-unknown-o-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr/run logs,
+packs in `~/aios-o-packs/`, probe logs
+`~/aios-o-checklist*.log`, `~/aios-o-transition*.log`.
+Next shapes: sidebar/panel activation actuator,
+transition history guard by label (ids churn),
+native intent term generation (word splitting),
+zenity list toggle via pointer/coordinate path.
+
+## Set P (intent terms + transition guard, fresh): no-pack 3/8, with-pack 5/8
+
+Post-O implemented: native intent term generation with word
+splitting (show-weekdate -> "show week date", enabled ->
+"location services") in probe_unknown_f, transition
+history guard (max 2 act/chk before pack-transition
+declines; ids churn). 767 tests + preflight OK local
+(orchestra first-wave merge included).
+
+Frozen `eval/unknown_p_tasks.py` SHA-256 a7e727ab...
+(unchanged on dynabook), zip `0acee372...` SHA-verified
+local/7820/dynabook, dynabook 3B CPU `-ngl 0 -t 8`,
+EXIT:0 / PROBE-EXIT:0 / EXIT2:0, llama-server stopped,
+gsettings restored, 7820 lock removed, gemini folders
+untouched, ssh `-n` throughout.
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-iota | ✗ 8/3 L3 | ✗ 8/3 L3 |
+| zenity-scale-65 | ✓ 1/2 dialog-scale | ✓ 1/1 |
+| privacy-remove-old-trash-on | ✗ 3/0 L4 | ✗ 4/2 pack-transition |
+| media-automount-open-off | ✗ 5/2 L1 | ✓ 0/2 native |
+| media-autorun-never-on | ✗ 9/3 L1 | ✓ 0/2 native |
+| a11y-screen-magnifier-on | ✓ 0/2 native | ✓ 0/2 native |
+| interface-clock-seconds-on | ✓ 0/2 native | ✓ 0/2 native |
+| interface-animations-off | ✗ 0/3 L4 | ✗ 0/3 L4 |
+
+Reading: pack +2/8, exactly the two media-handling
+native intents. a11y/interface native already fire
+no-pack (built-in intent coverage). Privacy
+remove-old-trash pack-transition fired twice but panel
+did not switch (same sidebar actuator wall); its native
+intent term did not match. Checklist still open,
+animations L4 grab_focus refusal.
+Series: ...N 1/8 / 6/8 pack -> O 0/8 / 2/8 pack ->
+P 3/8 / 5/8 pack (fresh).
+Raw logs on dynabook: `~/aios-unknown-p-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr logs, packs in
+`~/aios-p-packs/`.
+
+## Practical-v2 regression (7820, post-merge): 10/12
+
+Same code (zip `0acee372...`), 7820 GPU, practical-v2
+full 12: compound 4/4, artifact 3/4, coding 3/4,
+74 decodes, 68,281 tokens, mean 9.7s. Previously
+11/12 twice; artifact-editor-report failed this run
+(15 decodes, retry 1, subgoals 2/2) in addition to the
+known coding-csv-quoting holdout. Variance vs
+merge/rules change not yet separated; rerun needed
+before claiming regression. Result:
+`practical_p_regression.json` on 7820.
+
+## Practical regression rerun (2026-12-17 evening)
+Post-merge practical-v2 10/12 reproduced identically on
+7820 rerun (74 decodes / 68,281 tokens, per-task identical;
+editor-report + csv-quoting fail). Variance ruled out;
+deterministic code-state effect, attribution between
+orchestra merge and intervening unknown-app changes not
+isolated. Detail: MORNING-REPORT-20261217.md.
+
+## Practical editor-report fix (2026-12-17 evening)
+Anchored-fields rule + same-value re-assert gate fix;
+7820 practical-v2 back to 11/12 (editor-report decode 0,
+csv-quoting only). Detail: MORNING-REPORT-20261217.md.
+
+## Set Q (fresh): no-pack 1/8, with-pack 5/8
+
+Frozen `eval/unknown_q_tasks.py` SHA-256 94bf6423...
+(unchanged on dynabook), zip `d2fc34b4...` SHA-verified
+local/7820/dynabook, 775 tests + preflight OK (local
+and dynabook), dynabook 3B CPU `-ngl 0 -t 8`, llama
+stopped, gsettings restored, 7820 lock removed, gemini
+folders untouched, ssh `-n` throughout.  First attempt
+was invalid (llama-server started with empty model path,
+model-unavailable) and was rerun from scratch with the
+correct 3B model; only the rerun is scored.
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-kappa | ✗ 9/3 L3 | ✗ 8/3 L3 |
+| zenity-radiolist-gamma | ✗ 8/3 L3 | ✗ 7/3 L3 |
+| privacy-remove-old-temp-on | ✗ 8/1 L3 | ✗ 14/2 L4 |
+| privacy-report-technical-off | ✗ 7/2 L3 | ✓ 0/2 native |
+| privacy-send-usage-stats-off | ✗ 7/2 L3 | ✓ 0/2 native |
+| media-automount-off | ✗ 16/3 L1 | ✓ 0/2 native |
+| wm-audible-bell-off | ✓ 0/2 native | ✓ 0/2 native |
+| mutter-attach-modal-off | ✗ 10/3 L4 | ✓ 0/2 native |
+
+Reading: pack +4/8, exactly probed gsettings native
+(report-technical, send-usage, automount, attach-modal;
+audible-bell already built-in no-pack).  Privacy
+remove-old-temp intent missed both conditions (pack
+probe term vs task phrasing).  Checklist/radiolist
+zenity shapes remain open.  Series: ...O 0/8 / 2/8 pack
+-> P 3/8 / 5/8 pack -> Q 1/8 / 5/8 pack (fresh).
+Raw logs on dynabook: `~/aios-unknown-q-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr logs, packs in
+`~/aios-q-packs/`.
+
+## Set R (2026-12-17 night, MT-ChatML A/B)
+
+Fresh 8 (zenity checklist/radiolist new literals, mouse
+middle-click-emulation/accel-profile, interface
+gtk-enable-primary-paste, keyboard numlock-state, wm
+focus-mode/resize-with-right-button), frozen
+`edea7169…`, dynabook 3B CPU, no-pack, raw vs MT-ChatML
+(`AIOS_CHAT_TEMPLATE=none|chatml`, now the default in
+runtime/eval runners).
+
+- raw: **0/8**, 55 decodes
+- MT-ChatML: **0/8**, 40 decodes (-27%)
+
+No pass either way: checklist/radiolist AT-SPI wall and
+Settings panel/menu execution wall dominate, consistent
+with the oracle YES 3.7% (N-Q).  MT-ChatML cuts decodes
+on the model-driven tasks (focus-mode 16->3,
+resize 6->3, numlock 12->10) but cannot close
+observation/execution failures.  False success 0.
+
+## Settings panel activation probe (2026-12-17 night)
+
+Dynabook, fresh gnome-control-center network -> sound,
+switch verified by SHOWING markers.  Sidebar button
+(n_actions=0): do_action/select_child/grab_focus/
+generate_keyboard_event all fail to switch (select_child
+returns True + is_selected, grab_focus atspi_error).
+Tab walk + Enter switches (sound Tab 11, system Tab 26;
+calendar not a sidebar stop).  ctrl+f search entry +
+set_text + Enter switches.  Native paths also switch:
+CLI deep-link re-invoke and org.gnome.Settings
+launch-panel GAction (sav).  Live walk limit raised
+Tab 16->40 with cycle break; 803 tests + preflight.
+Detail: MORNING-REPORT-20261217.md, eval/probe_settings_panel.py.
+
+## Settings search-entry + native panel spec; set S (2026-12-17 night)
+
+Implemented from the panel probe: `settings-search-entry`
+rule (history state machine key ctrl+f -> set search entry
+to panel label -> key Enter; GUI route) with allowlisted
+native fallback `settings-panel:<panel-id>`
+(`SETTINGS_PANEL_ALLOWLIST` in aios/actions.py, argv
+`gnome-control-center <panel>`, live Popen+settle; route
+labelled `settings-panel-native`, never GUI).  Panel
+registry ja/en + intent terms in aios/rules.py; task must
+name panel + settings context.  Also guard: night-light
+schedule/automatic/temperature tasks no longer native-set
+night-light-enabled.  814 tests (skip 4) + preflight;
+tests/test_settings_search_entry.py (11).
+
+Set S fresh freeze `2955daaa…` (a11y stickykeys/togglekeys,
+keyboard repeat, search disable-external, mutter
+center-new-windows, color night-light-schedule-automatic,
+zenity checklist-mu/radiolist-epsilon; Settings tasks name
+panel, launch on network panel), dynabook 3B CPU
+`-ngl 0 -t 8`, MT-ChatML default, zip `2646df62…`
+SHA-verified local/7820/dynabook, preflight + subset tests
+OK on dynabook, llama health/props verified, both runs
+EXIT 0, llama stopped, lock removed, gemini untouched,
+ssh `-n`.
+
+- no-pack: **0/8** (61 decodes, 47 rule steps)
+- with-pack: **1/8** (52 decodes; sole pass
+  keyboard-repeat-off via pack gsettings native, decode 0)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-mu | ✗ 7/3 L3 | ✗ 7/3 L3 |
+| zenity-radiolist-epsilon | ✗ 6/3 L3 | ✗ 6/3 L3 |
+| a11y-stickykeys-on | ✗ 12/8 L4 | ✗ 11/9 L4 |
+| a11y-togglekeys-on | ✗ 5/8 L4 | ✗ 7/8 L4 |
+| keyboard-repeat-off | ✗ 10/7 L4 | ✓ 0/2 native |
+| search-disable-external-on | ✗ 3/4 L4 | ✗ 3/4 L4 |
+| mutter-center-new-windows-on | ✗ 9/7 L3 | ✗ 9/7 L3 |
+| display-night-light-schedule-auto-on | ✗ 9/7 L4 | ✗ 9/7 L4 |
+
+Reading: search-entry fired in every Settings task
+(typically x3 = ctrl+f/set/Enter) and native panel
+fallback x1 in 5/6, i.e. panel navigation now happens
+deterministically, but no task closed: after navigation
+the target toggle is still not reached/pressed
+(subpanel rows, loop breaker, max_steps, fail-rejected).
+Panel switch alone is not the wall's end; next shape is
+switch-state detection/settle + searching the target
+label (subpanel jump) rather than the panel label, to be
+measured on fresh set T, not by rerunning S.  Series:
+...Q 1/8 / 5/8 pack -> R 0/8 raw / 0/8 MT-ChatML
+(no-pack) -> S 0/8 / 1/8 pack (fresh).
+Raw logs on dynabook: `~/aios-unknown-s-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr logs, packs in
+`~/aios-s-packs/`.
+
+## Target-label search jump + switch settle; set T (2026-12-17 night)
+
+Implemented in aios/rules.py `_settings_panel_rule`:
+target phrase parsed from "turn on/off <target> in the
+<panel> settings"; when the target is not visible the
+Settings search query is the target phrase itself
+(`settings-target-search`, subpanel jump) instead of the
+panel label (panel-label `settings-search-entry` remains
+the no-phrase fallback; on-panel-but-target-unreached
+also searches).  Switch settle detection
+(`settings-switch-settle`): one marker wait 1200 after
+search Enter and after the native deep-link, before
+declaring the switch failed / declining, so decisions
+read a settled tree.  826 tests (skip 4) + preflight;
+tests/test_settings_search_entry.py now 15.
+
+Set T fresh freeze `24c7af35…` (a11y mousekeys/slowkeys,
+mutter workspaces-only-on-primary, interface
+show-battery-percentage, notifications show-banners,
+privacy hide-identity, zenity checklist-nu/
+radiolist-zeta; Settings tasks name panel, launch on
+network), dynabook 3B CPU `-ngl 0 -t 8`, MT-ChatML
+default, diff zip `5b30563d…` SHA-verified
+local/7820/dynabook (full-zip transfer corrupted by a
+duplicate chunk on retry; diff-only transfer used,
+hash matched), preflight + subset tests OK on dynabook,
+llama health ok, EXIT:0/PROBE-EXIT:0/EXIT2:0, llama
+stopped, ssh `-n`, gemini untouched.
+
+- no-pack: **2/8** (53 decodes, 41 rule steps)
+- with-pack: **2/8** (50 decodes, 41 rule steps)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-nu | ✗ 7/3 L3 | ✗ 7/3 L3 |
+| zenity-radiolist-zeta | ✗ 6/3 L3 | ✗ 6/3 L3 |
+| a11y-mousekeys-on | ✗ 11/9 L3 | ✗ 10/9 L3 |
+| a11y-slowkeys-on | ✗ 11/9 L3 | ✗ 10/9 L3 |
+| mutter-workspaces-primary-off | ✗ 10/7 L3 | ✗ 9/7 L3 |
+| power-battery-percentage-on | ✓ 0/2 native | ✓ 0/2 native |
+| notifications-banners-off | ✓ 0/2 native | ✓ 0/2 native |
+| privacy-hide-identity-on | ✗ 8/6 L3 | ✗ 8/6 L3 |
+
+Reading: target-search + settle fired exactly as
+designed in every non-native Settings task
+(ctrl+f/set target/Enter/wait 1200/native panel), and
+the 2 passes are built-in native decode-0.  But the
+English target query did not jump to the subpanel row
+on the ja UI (native panel fallback still needed in
+4/4), and after panel arrival the target toggle still
+was not pressed (wrong chk/menu loops, max_steps).
+Pack effect 0: probed pack did not convert these keys.
+Next shape: ja target-label lexicon for the search
+query (or search-result row selection), and post-arrival
+toggle reach, measured on fresh set U.  Series:
+...R 0/8 raw / 0/8 MT-ChatML -> S 0/8 / 1/8 pack ->
+T 2/8 / 2/8 pack (fresh; passes native only).
+Raw logs on dynabook: `~/aios-unknown-t-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr logs, packs in
+`~/aios-t-packs/`.
+
+## Ja target-label vocab + toggle funnel; set U (2026-12-17 night)
+
+Implemented: Japanese target-label search vocabulary in
+aios/rules.py (`_ja_target_query`: phrase table +
+compositional word table, unknown word declines to the
+English phrase); `_settings_panel_rule` now searches the
+ja row-label term (sticky keys -> スティッキーキー) and
+`_target_visible` recognises the arrived ja row.  Toggle
+arrival funnel (`eval/toggle_funnel.py`, wired in
+run_tier1 over every snapshot): raw -> pruned ->
+on_screen (SHOWING) -> flip, plus on_screen_pressable
+and native/gui route, so a native flip is never read as
+GUI arrival.  Tier1Task gains `toggle_labels`.  837
+tests (skip 4) + preflight; tests/
+test_ja_target_vocab_funnel.py.
+
+Set U fresh freeze `8d8629c1…` (a11y bouncekeys/
+high-contrast, power ambient-enabled, privacy
+remember-app-usage, touchpad two-finger/edge scrolling,
+zenity checklist-xi/radiolist-pi; Settings tasks name
+panel, launch on network), dynabook 3B CPU `-ngl 0 -t 8`,
+MT-ChatML default, zip `da868d73…` SHA-verified
+local/7820/dynabook, preflight + subset tests OK on
+dynabook, EXIT:0/PROBE-EXIT:0/EXIT2:0, llama stopped,
+gsettings restored, lock removed, ssh `-n`, gemini
+untouched.
+
+- no-pack: **1/8** (65 decodes, 48 rule steps)
+- with-pack: **1/8** (69 decodes, 47 rule steps)
+
+| task | no-pack dec/rule | with-pack dec/rule | funnel stage |
+|---|---|---|---|
+| zenity-checklist-xi | ✗ 8/3 L3 | ✗ 8/3 L3 | on_screen |
+| zenity-radiolist-pi | ✗ 6/3 L3 | ✗ 6/3 L3 | on_screen |
+| a11y-bouncekeys-on | ✗ 11/9 L4 | ✗ 6/9 L3 | none (raw absent) |
+| a11y-high-contrast-on | ✗ 11/9 L3 | ✗ 11/9 L3 | on_screen, pruned ✗ |
+| power-ambient-on | ✗ 7/8 L3 | ✗ 11/8 L3 | on_screen, pruned ✗ |
+| privacy-remember-app-usage-off | ✗ 14/6 L4 | ✗ 15/5 L4 | none (raw absent) |
+| touchpad-two-finger-scrolling-on | ✓ 0/2 native | ✓ 0/2 native | flip (already-satisfied) |
+| touchpad-edge-scrolling-on | ✗ 8/8 L4 | ✗ 12/8 L3 | none (raw absent) |
+
+Reading: ja target search + settle + native panel fired
+deterministically in every Settings task (target-search
+x3/settle/panel-native x5 per condition), and the sole
+pass is already-satisfied native decode-0 (weak).  The
+funnel splits the remaining wall in two: (a) bouncekeys/
+privacy/edge toggle label never appears in the raw tree
+(search did not jump to the subpanel row), (b)
+high-contrast/ambient label is raw + SHOWING but pruned
+out / not pressable (switch-row pruning drops it).
+Zenity rows arrive on_screen+pressable and still do not
+flip.  Pack effect 0.  Next shape: switch-row pruning
+retention (parent label + child switch binding) and
+search-result row selection, measured on fresh set V.
+Series: ...S 0/8 / 1/8 pack -> T 2/8 / 2/8 pack ->
+U 1/8 / 1/8 pack (fresh; pass native already-satisfied).
+Raw logs on dynabook: `~/aios-unknown-u-results.jsonl`,
+`-pack-results.jsonl`, packs in `~/aios-u-packs/`.
+Transfer note: 8000-char append chunks can land late
+after timeout and duplicate on retry (SHA caught it);
+parallel part-files are the reliable full-zip route.
+
+## Switch-row retention + search-result selection; set V (2026-12-18 night)
+
+Implemented: switch-row pruning retention in aios/atspi.py
+(`switch` role -> chk; `_bind_switch_row` binds parent row
+label + unnamed child toggle before sibling pruning, so a
+subtitle lbl no longer steals the label; bound chk inherits
+row focusable/n_actions; `_drop_dead_grps` retains labelled
+chk even when not pressable) mirrored in live candidate
+naming (toggle candidate adopts row label + focusability,
+resolves kind-rank 0 over the row wrapper).
+Search-result row selection in aios/rules.py
+(`settings-search-result`): after the query is set, a unique
+pressable btn/lnk result row carrying the query (exact core
+match outranks substring, sidebar panel rows excluded,
+ambiguity declines) is acted instead of Enter alone; a
+pending query confirmation pins the query so a visible
+result row no longer flips it back to the panel label;
+result act -> settle -> native fallback, arrival on panel
+declines to the toggle rule.  854 tests (skip 4) +
+preflight; tests/test_switch_row_search_result.py (13).
+
+Set V fresh freeze `6aaffbf4…` (notifications lock-screen,
+sound input-feedback, mouse left-handed, a11y status-shapes,
+interface overlay-scrolling, touchpad tap-and-drag-lock,
+zenity checklist-omicron/radiolist-rho; Settings tasks name
+panel, launch on network; all 6 gsettings keys pre-verified
+present on dynabook, none already-satisfied), dynabook 3B
+CPU `-ngl 0 -t 8`, MT-ChatML default, zip `c992d56d…`
+SHA-verified local/7820/dynabook, frozen sha unchanged on
+dynabook, preflight + subset tests EXIT 0 on dynabook,
+EXIT:0/PROBE-EXIT:0/EXIT2:0, llama stopped, gsettings
+restored to pre-run values, 7820 lock removed, ssh `-n`,
+gemini untouched.  toolkit-accessibility read true after
+cleanup (session restore ran; prior value not separated).
+
+- no-pack: **0/8** (60 decodes, 51 rule steps)
+- with-pack: **3/8** (34 decodes, 29 rule steps; all 3
+  passes pack gsettings native, decode 0)
+
+| task | no-pack dec/rule | with-pack dec/rule | funnel |
+|---|---|---|---|
+| zenity-checklist-omicron | ✗ 7/3 L3 | ✗ 7/3 L3 | on_screen pressable |
+| zenity-radiolist-rho | ✗ 6/3 L3 | ✗ 6/3 L3 | on_screen pressable |
+| notifications-lock-screen-off | ✗ 8/6 L3 | ✗ 5/1 L3 | on_screen pressable |
+| sound-input-feedback-on | ✗ 9/7 L3 | ✓ 0/2 native | none -> flip native |
+| mouse-left-handed-on | ✗ 5/8 L3 | ✓ 0/2 native | none -> flip native |
+| a11y-status-shapes-on | ✗ 3/9 L4 | ✗ 6/9 L4 | on_screen, pruned ✗ |
+| interface-overlay-scrolling-off | ✗ 10/7 L3 | ✗ 10/7 L3 | none |
+| touchpad-tap-drag-lock-on | ✗ 12/8 L3 | ✓ 0/2 native | none -> flip native |
+
+Reading: `settings-search-result` fired 0 times in both
+conditions (target-search x18/x6 = ctrl+f/set/Enter
+triples) -- no unique result row was present in the
+snapshot after setting the query, so Enter + native panel
+fallback remained the path; result-row selection is
+implemented and unit-verified but not yet exercised live.
+Switch retention: notifications toggle arrived pruned +
+pressable both conditions and still did not flip (L3);
+status-shapes label raw + SHOWING but still pruned out
+(matched 状態 is not the bound toggle row).  Pack +3 is
+exactly probed gsettings native (input-feedback,
+left-handed, tap-and-drag-lock); pack also misfired
+break-reminders eyesight lock-screen=false for the
+notifications task (intent "lock screen" ambiguity across
+schemas, flip false, restored after).  False success 0.
+Next shape: search-results observation (why no result rows
+in snapshot: timing/settle before confirm, or results list
+pruned), status-shapes row shape probe, pack intent
+schema-context disambiguation, measured on fresh set W.
+Series: ...T 2/8 / 2/8 pack -> U 1/8 / 1/8 pack ->
+V 0/8 / 3/8 pack (fresh; passes pack native only).
+Raw logs on dynabook: `~/aios-vnknown-u-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr logs (filename
+mangled by the U->V driver rename, contents are set V),
+packs in `~/aios-v-packs/`, run log `~/aios-v-run.log`.
+
+## Search observation + status-shapes + pack intent; set W (2026-12-18 night)
+
+Probe (dynabook): GNOME Settings search only filters the
+sidebar by panel name/keywords (.desktop index); subpanel
+row labels are not indexed, so no search-result rows exist
+at any timing (0/1/3s identical) -- settings-search-result
+fired 0x in V because the shape does not exist, not timing
+or pruning.  Enter with no match does nothing; a keyword
+match on another panel (状態 in 電源 description) mis-
+navigates.  Status-shapes row: nested switch in 見る
+subpage, outer switch オン・オフの形状(O) na=0 wrapping
+inner same-label switch na=1 toggle; both survived pruning
+(duplicate chk = ambiguous), 状態 only in subtitle, ja
+vocab missing, key not allowlisted.
+
+Implemented: search-confirm guard in aios/rules.py (confirm
+Enter only when target panel row survived filtering, else
+native settings-panel fallback directly; result-row act
+kept if it ever appears); nested switch-row collapse in
+aios/atspi.py `_bind_switch_row` (outer labelled chk +
+inner same-label chk -> inner actionable toggle); ja vocab
+status shapes -> オン・オフの形状 (+ W phrases); allowlist
+families a11y.interface/a11y.magnifier/a11y.mouse/
+a11y.applications screen-keyboard/a11y text-caret/
+interface cursor-blink/mutter auto-maximize; pack intent
+schema-context disambiguation (candidates ranked by schema
+context named in task then longest match, bare-key match
+skipped when task names another context, built-in intent
+"lock screen notifications" added, probe emits context-
+only terms for key names ambiguous across schemas).
+867 tests (skip 4) + preflight;
+tests/test_pack_intent_disambiguation.py (4) +
+tests/test_search_observation_status_shapes.py (5).
+
+Set W fresh freeze `0f32428b…` (a11y text-caret, screen
+keyboard, magnifier cross-hairs, dwell click, interface
+cursor-blink, mutter auto-maximize, zenity
+checklist-tau/radiolist-upsilon; Settings tasks name
+panel, launch on network; all 6 keys probe-verified
+present, none already-satisfied), dynabook 3B CPU
+`-ngl 0 -t 8`, MT-ChatML default, zip `7136e393…`
+SHA-verified local/7820/dynabook, frozen sha unchanged on
+dynabook, preflight + subset tests OK on dynabook,
+EXIT:0/PROBE-EXIT:0/EXIT2:0, stderr 0 both, llama
+stopped, gsettings restored to pre-run values, toolkit-
+accessibility true->true, 7820 lock removed, ssh `-n`,
+gemini untouched.
+
+- no-pack: **0/8** (69 decodes, 53 rule steps)
+- with-pack: **4/8** (28 decodes, 30 rule steps; all 4
+  passes pack gsettings native, decode 0)
+
+| task | no-pack dec/rule | with-pack dec/rule | funnel |
+|---|---|---|---|
+| zenity-checklist-tau | ✗ 7/3 | ✗ 7/3 | on_screen pressable |
+| zenity-radiolist-upsilon | ✗ 6/3 | ✗ 6/3 | on_screen pressable |
+| a11y-text-caret-on | ✗ 8/8 | ✓ 0/2 native | on_screen -> flip native |
+| a11y-screen-keyboard-on | ✗ 8/8 | ✗ 12/8 | on_screen pressable |
+| a11y-cross-hairs-on | ✗ 12/8 | ✓ 0/2 native | none -> flip native |
+| a11y-dwell-click-on | ✗ 8/8 | ✗ 3/8 | none |
+| interface-cursor-blink-off | ✗ 11/9 | ✓ 0/2 native | on_screen -> flip native |
+| mutter-auto-maximize-off | ✗ 9/6 | ✓ 0/2 native | none -> flip native |
+
+Reading: search-confirm guard + native panel fired in all
+6 Settings tasks no-pack (target-search x13, panel-native
+x6, settle x6, subpage x10) with no Enter mis-navigation,
+but flip 0 -- panel arrival still does not reach/flip the
+toggle GUI-side.  Pack +4 is exactly probed gsettings
+native; pack missed screen-keyboard/dwell because probed
+intent was "screen keyboard enabled" vs task "screen
+keyboard" (-enabled suffix stem variant added post-W in
+probe variants(), to be measured on fresh set X).  No
+pack misfire across schemas this set.  False success 0.
+Next shape: -enabled intent stem (done, unmeasured),
+toggle flip execution after panel arrival (grab_focus
+refusal / subpage row press), zenity row toggle.
+Series: ...U 1/8 / 1/8 pack -> V 0/8 / 3/8 pack ->
+W 0/8 / 4/8 pack (fresh; passes pack native only).
+Raw logs on dynabook: `~/aios-unknown-w-results.jsonl`,
+`-pack-results.jsonl`, trajectory logs, packs in
+`~/aios-w-packs/`, run log `~/aios-w-run.log`.
+
+## Toggle flip probe + set X (2026-12-18 night)
+
+Probe (dynabook, `eval/probe_toggle_flip.py`, backend
+gsettings verified, fresh launch per variant): inner
+switch (n_actions=1, action "toggle") do_action flips;
+Tab walk + Enter flips; outer twin switch (n_actions=0)
+do_action errors; grab_focus refused on switch, row and
+subpage button alike; Space does not flip (focus falls to
+search entry); subpage row Tab+Enter enters (見る), row
+do_action/grab do nothing.  So flip execution was never
+the wall: sets S-W chose the wrong subpage (every a11y
+task routed into 見る; screen keyboard lives under
+タイピング) and no rule emitted chk on the visible
+target switch.
+
+Implemented: text-scaling route no longer matches bare
+accessibility intent; a11y subpage routes
+(typing/seeing/pointer/hearing target->subpage);
+`settings-toggle-flip` rule (unique visible chk matching
+ja vocab / English phrase + polarity -> chk, already-on
+-> done, ambiguous declines) before menu-open.
+873 tests (skip 4) + preflight; tests/test_toggle_flip.py
+(5).
+
+Set X fresh freeze `b5517bdd…` (secondary click, clock
+weekday/date, natural scroll, tap to click, invert
+lightness, zenity checklist-phi/radiolist-chi; Settings
+tasks name panel, launch on network; all 6 keys
+probe-verified present), dynabook 3B CPU `-ngl 0 -t 8`,
+MT-ChatML default, subset transfer over w-src copy
+(rules.py `e938ecbe…` SHA-verified local/7820/dynabook),
+frozen sha unchanged on dynabook, preflight + subset
+tests OK on dynabook, EXIT:0/PROBE-EXIT:0/EXIT2:0,
+llama stopped, gsettings restored to pre-run values,
+toolkit-accessibility true->true, ssh `-n`, gemini
+untouched.
+
+- no-pack: **2/8** (42 decodes, 38 rule steps; both
+  passes built-in native, decode 0)
+- with-pack: **3/8** (33 decodes, 34 rule steps; +1 pack
+  gsettings native invert-lightness, decode 0)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-phi | ✗ 7/3 | ✗ 7/3 |
+| zenity-radiolist-chi | ✗ 6/3 | ✗ 6/3 |
+| a11y-secondary-click-on | ✗ 13/7 | ✗ 7/7 |
+| interface-clock-weekday-on | ✓ 0/2 native | ✓ 0/2 native |
+| interface-clock-date-off | ✗ 0/8 | ✗ 0/8 |
+| mouse-natural-scroll-on | ✓ 0/2 native | ✓ 0/2 native |
+| touchpad-tap-to-click-on | ✗ 6/7 | ✗ 13/7 |
+| a11y-invert-lightness-on | ✗ 10/6 | ✓ 0/2 native |
+
+Reading: subpage route now enters the correct subpage
+(secondary click -> ポインターとクリック, trajectory
+verified) but the target row is below the fold: only 3
+chk visible, セカンダリクリック absent from snapshot,
+so flip rule cannot fire and menu-open/shortcut burn the
+budget.  Flip execution is probe-proven; observation
+after subpage entry (scroll-into-view / pruned
+below-fold rows) is the next wall.  False success 0.
+Series: ...V 0/8 / 3/8 pack -> W 0/8 / 4/8 pack ->
+X 2/8 / 3/8 pack (fresh; passes native only).
+Raw logs on dynabook: `~/aios-unknown-x-results.jsonl`,
+`-pack-results.jsonl`, trajectory logs, packs in
+`~/aios-x-packs/`, run log `~/aios-x-run.log`, probe
+`~/aios-toggle-flip-probe2.jsonl`.
+
+## Subpage scroll-into-view + set Y (2026-12-18 night)
+
+Probe (dynabook, `eval/probe_subpage_scroll.py`): in the
+ポインターとクリック subpage the X target is actually
+副クリックの代替(S) (not セカンダリクリック), raw+SHOWING
+from entry, Tab focus reaches it at Tab 5, and the only
+scroll bar is already 654/654 -- below-fold was not a
+scroll position problem.  The クリック支援 group wraps
+each switch row in an UNNAMED outer list item with the
+label/switch two panels deep; atspi item labelling only
+checked direct lbl children, so the whole subtree was
+discarded as unlabelled (pruned_unlabelled_items).
+Implemented: descendant labelling for list/table items +
+labelled-switch-row collapse in `aios/atspi.py`;
+`settings-scroll-reveal` rule in `aios/rules.py` (real
+scroll-bar scr node to max once, never a slider, then
+bounded Tab walk <=12, one step per snapshot so the flip
+rule re-evaluates); ja vocab secondary click -> 副クリック,
+dwell click -> ホバークリック (probe-observed labels).
+884 tests (skip 4) + preflight at Y freeze;
+tests/test_subpage_scroll.py (7) + test_unknown_y.py (4).
+
+Set Y fresh freeze `2e239938…` (screen reader, disable
+while typing, event sounds, camera disable, raise on
+click, locate pointer, zenity checklist-psi/
+radiolist-omega; Settings tasks name panel, launch on
+network; all 6 keys probe-verified present), dynabook
+3B CPU `-ngl 0 -t 8`, MT-ChatML default, subset zip
+`fc287166…` SHA-verified local/7820/dynabook, frozen sha
+unchanged on dynabook, preflight + subset tests OK on
+dynabook, EXIT:0/PROBE-EXIT:0/EXIT2:0, stderr 0 both,
+llama stopped, gsettings restored to pre-run values,
+toolkit-accessibility true->true, ssh `-n`, gemini
+untouched.
+
+- no-pack: **3/8** (28 decodes, 33 rule steps; all 3
+  passes built-in native, decode 0)
+- with-pack: **3/8** (30 decodes, 33 rule steps; pack
+  effect 0, passes identical built-in native)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-psi | ✗ 7/3 L3 | ✗ 7/3 L3 |
+| zenity-radiolist-omega | ✗ 6/3 L3 | ✗ 6/3 L3 |
+| a11y-screen-reader-on | ✓ 0/2 native | ✓ 0/2 native |
+| touchpad-disable-while-typing-on | ✗ 6/7 L4 | ✗ 6/7 L4 |
+| sound-event-sounds-off | ✓ 0/2 native | ✓ 0/2 native |
+| privacy-disable-camera-on | ✗ 9/5 L3 | ✗ 11/5 L4 |
+| wm-raise-on-click-on | ✗ 0/9 L3 | ✗ 0/9 L3 |
+| interface-locate-pointer-on | ✓ 0/2 native | ✓ 0/2 native |
+
+Reading: scroll-reveal fired live only in wm-raise-on-
+click (scr v1 =654, scr v2 =960, Tab x3) and then the
+generic repeat loop breaker killed the run at 3 identical
+Tab batches -- the bounded walk never got to reveal.
+Touchpad/privacy never reached reveal (menu-open/model
+took over; target chk matching/absence shapes differ).
+False success 0.  Post-Y fix (unmeasured on fresh):
+agent loop breaker exempts the bounded scroll-reveal
+Tab (rule caps at 12 via history), reveal guard accepts
+scr-only panels; 889 tests + preflight.  Regression
+rerun of wm+privacy only (not a fresh score): wm Tab
+walk now completes 12 Tabs decode-0, still no flip
+(wrong chk by menu-open after), privacy unchanged.
+Next shape: reveal-vs-menu-open ordering / target-row
+identification after walk, zenity row toggle, measured
+on fresh set Z.
+Series: ...W 0/8 / 4/8 pack -> X 2/8 / 3/8 pack ->
+Y 3/8 / 3/8 pack (fresh; passes built-in native only).
+Raw logs on dynabook: `~/aios-unknown-y-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr logs, packs in
+`~/aios-y-packs/`, run log `~/aios-y-run.log`, probe
+`~/aios-subpage-scroll-probe.jsonl`, regression
+`~/aios-unknown-y-regress-results.jsonl`.
+
+## Reveal ordering + post-walk ID; set Z (2026-12-18 night)
+
+Implemented: `_reveal_walk_state`/`_reveal_owns` in
+aios/rules.py -- menu-family rules (toggle-noun,
+generic-menu, menu-item, preferences-shortcut) stand down
+while a Settings reveal walk is in progress or just
+finished with target absent; flip rule identifies target
+post-walk by unique focused chk (partial ja/word match,
+unfocused partial never fires) and focused duplicate
+disambiguation; flip before panel, reveal after subpage
+and before menu-open. 898 tests (skip 4) + preflight;
+tests/test_reveal_ordering.py (5) + test_unknown_z.py (4).
+
+Set Z fresh freeze `c990ee2d…` (privacy microphone/
+sound-output disable, touchpad natural scroll, interface
+animations, mutter edge tiling, notifications banners,
+zenity checklist-maple/radiolist-cedar; Settings tasks
+name panel, launch on network; all 6 keys probe-verified
+present), dynabook 3B CPU `-ngl 0 -t 8`, MT-ChatML
+default, diff zip `b14553e2…` SHA-verified
+local/7820/dynabook over y-src copy, frozen sha unchanged
+on dynabook, preflight + subset tests OK on dynabook,
+EXIT:0/PROBE-EXIT:0/EXIT2:0, stderr 0 both, llama
+stopped, gsettings restored to pre-run values, 7820 lock
+removed, ssh `-n`, gemini untouched.
+
+- no-pack: **2/8** (53 decodes, 38 rule steps; both
+  passes built-in native, decode 0)
+- with-pack: **3/8** (41 decodes, 22 rule steps; +1 pack
+  gsettings native edge-tiling, decode 0)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-maple | ✗ 7/3 L3 | ✗ 7/3 L3 |
+| zenity-radiolist-cedar | ✗ 7/3 L3 | ✗ 7/3 L3 |
+| privacy-disable-microphone-on | ✗ 8/4 L4 | ✗ 8/4 L4 |
+| touchpad-natural-scroll-off | ✗ 14/1 L4 | ✗ 4/1 L4 |
+| interface-animations-off | ✓ 0/2 native | ✓ 0/2 native |
+| privacy-disable-sound-output-on | ✗ 15/5 L3 | ✗ 15/5 L3 |
+| mutter-edge-tiling-on | ✗ 2/18 L3 | ✓ 0/2 native |
+| notifications-banners-off | ✓ 0/2 native | ✓ 0/2 native |
+
+Reading: ordering worked live -- edge-tiling reveal
+fired scr x2 + Tab x12 to completion decode-2 with no
+menu-open wrong-chk flip after the walk (set Y failure
+mode gone), but target row never entered the snapshot
+(funnel none), so post-walk focused identification had
+nothing to identify.  Privacy tasks never reached reveal
+(search/model scr+act loops; funnel none/on_screen).
+Touchpad native misfired mouse natural-scroll (built-in
+intent ambiguity across mouse/touchpad schemas, backend
+touchpad unchanged, restored after).  False success 0.
+Next shape: reveal target-row observation (why edge-
+tiling row absent after full walk: pruning vs panel
+content), privacy subpanel arrival, mouse/touchpad
+intent disambiguation, zenity row toggle.
+Series: ...X 2/8 / 3/8 pack -> Y 3/8 / 3/8 pack ->
+Z 2/8 / 3/8 pack (fresh; passes native only).
+Raw logs on dynabook: `~/aios-unknown-z-results.jsonl`,
+`-pack-results.jsonl`, trajectory/stderr logs, packs in
+`~/aios-z-packs/`.
+
+## Edge-tiling / privacy / mouse-touchpad probe; set AA (2026-12-18 night)
+
+Probe (dynabook, `eval/probe_edge_privacy_mouse.py`, deep-link
+panels, raw+snapshot+Tab40): multitasking edge-tiling row is
+ウィンドウの大きさを変更(W) chk under スクリーンエッジ, visible
+from entry -- old タイル表示 vocab matched nothing, so set Z
+reveal walked past a visible target.  Privacy subpages are
+only 画面ロック/位置情報/ファイル履歴/カメラ/Thunderbolt/
+デバイスセキュリティ; disable-microphone/sound-output have no
+UI row (hidden keys, also not allowlisted).  Mouse panel:
+natural scroll is スクロールの向き radio (従来/ナチュラル) with
+マウス/タッチパッド tabs; bare intent ambiguous across schemas.
+Also found: "turn on microphone disable" matched both
+polarities (on + disable) and declined forever; privacy/mouse/
+multitasking window titles were not Settings-context proof.
+
+Implemented: edge-tiling ja vocab -> probe label; privacy
+disable-{microphone,sound-output,camera} allowlist + built-in
+device-named intent; mouse/touchpad natural-scroll entries
+require device qualifier (bare declines native); explicit
+turn/switch polarity wins over key-name polarity words;
+sidebar title spellings added.  904 tests (skip 4) +
+preflight; tests/test_edge_privacy_mouse.py (6).
+
+Set AA fresh freeze `060b473f…` (privacy camera disable,
+device-qualified touchpad/mouse natural scroll, edge tiling
+reverse, notifications lock screen, clock date, zenity
+checklist-willow/radiolist-aspen; Settings tasks name panel,
+launch on network; all 6 keys probe-verified present),
+dynabook 3B CPU `-ngl 0 -t 8`, MT-ChatML default, diff zip
+`cac6a382…` SHA-verified local/7820/dynabook over z-src copy,
+frozen sha unchanged on dynabook, preflight + subset tests
+OK on dynabook, EXIT:0/PROBE-EXIT:0/EXIT2:0, stderr 0 both,
+llama stopped, gsettings restored by runner,
+toolkit-accessibility true->true, ssh `-n`, gemini untouched.
+
+- no-pack: **6/8** (13 decodes, 21 rule steps; all 6
+  Settings passes decode 0, edge-tiling via GUI
+  settings-toggle-flip rule 5 steps)
+- with-pack: **6/8** (13 decodes, 18 rule steps; pack
+  effect 0, edge-tiling native 2 steps)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| zenity-checklist-willow | ✗ 7/3 L3 | ✗ 7/3 L3 |
+| zenity-radiolist-aspen | ✗ 6/3 L3 | ✗ 6/3 L3 |
+| privacy-disable-camera-on | ✓ 0/2 native | ✓ 0/2 native |
+| touchpad-natural-scroll-off-aa | ✓ 0/2 native | ✓ 0/2 native |
+| mouse-natural-scroll-on-aa | ✓ 0/2 native | ✓ 0/2 native |
+| mutter-edge-tiling-off-aa | ✓ 0/5 GUI flip | ✓ 0/2 native |
+| notifications-lock-screen-off-aa | ✓ 0/2 native | ✓ 0/2 native |
+| interface-clock-date-on-aa | ✓ 0/2 native | ✓ 0/2 native |
+
+Reading: all three Z shapes closed on fresh literals --
+edge-tiling row observation was vocab, privacy hidden keys
+are native-only with polarity fix, device-qualified intent
+separates mouse/touchpad (bare declines).  Remaining wall
+is zenity checklist/radiolist row toggle only.  False
+success 0.  Series: ...Y 3/8 / 3/8 pack -> Z 2/8 / 3/8
+pack -> AA 6/8 / 6/8 pack (fresh; Settings 6/6 both).
+Raw logs on dynabook: `~/aios-unknown-aa-results.jsonl`,
+`-pack-results.jsonl`, trajectory logs, packs in
+`~/aios-aa-packs/`, probe
+`~/aios-edge-privacy-mouse-probe.jsonl`.
+
+## Set AB: beyond Settings/Zenity (2026-12-18 night)
+
+8 tasks across 8 desktop apps (Calculator show-thousands,
+Text Editor line numbers, Files show-hidden, Software
+download-updates-notify, System Monitor network-in-bits,
+Maps measurement-system metric, Snapshot shutter sound,
+Ptyxis audible bell), chosen from .desktop names and
+gsettings key names only, no preference-surface UI inspected
+before freezing.  Fresh freeze `fd8c031f…`, dynabook 3B CPU
+`-ngl 0 -t 8`, MT-ChatML default, diff zip `51634791…`
+SHA-verified local/7820/dynabook over aa-src copy, frozen sha
+unchanged on dynabook, preflight + freeze tests OK on
+dynabook, EXIT:0/PROBE-EXIT:0/EXIT2:0, stderr 0 both, llama
+stopped, gsettings restored to pre-run values, ssh `-n`,
+gemini untouched.  912 tests (skip 4) + preflight locally.
+
+- no-pack: **1/8** (65 decodes, 24 rule steps; sysmon pass
+  via GUI toggle flip, 5 decodes)
+- with-pack: **1/8** (65 decodes, 24 rule steps; software
+  pass via GUI toggle flip, decode 0; sysmon flipped to fail)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| calculator-show-thousands-on | ✗ 17/3 L3 | ✗ 14/2 L3 |
+| texteditor-line-numbers-on | ✗ 5/3 L2 | ✗ 5/3 L2 |
+| nautilus-show-hidden-on | ✗ 5/3 L4 | ✗ 5/3 L4 |
+| software-download-notify-off | ✗ 8/2 L3 | ✓ 0/3 GUI flip |
+| sysmon-network-bits-on | ✓ 5/4 GUI flip | ✗ 16/4 L3 |
+| maps-measurement-metric | ✗ 10/4 L3 | ✗ 10/4 L3 |
+| snapshot-shutter-sound-off | ✗ 10/2 L3 | ✗ 10/2 L3 |
+| ptyxis-audible-bell-off | ✗ 5/3 L3 | ✗ 5/3 L3 |
+
+Reading: leaving Settings/Zenity drops straight back to
+1/8 both conditions -- the AA 6/8 was Settings-family
+coverage, not general unknown-app ability.  Pack effect 0
+(app preference keys are outside the native allowlist; the
+probe pack is settings-only), and the two passes are the
+same GUI-flip shape landing on different tasks across
+conditions (variance, not pack gain).  Preference-surface
+arrival (menu -> preferences -> toggle) is the wall:
+L3 decision dominates (5/8), texteditor target pruned (L2),
+nautilus ctrl+h shape L4.  False success 0.
+Series: ...Z 2/8 / 3/8 pack -> AA 6/8 / 6/8 pack ->
+AB 1/8 / 1/8 pack (fresh, non-Settings surfaces).
+Raw logs on dynabook: `~/aios-unknown-ab-results.jsonl`,
+`-pack-results.jsonl`, trajectory logs, packs in
+`~/aios-ab-packs/`.
+
+## Preferences arrival + retention; set AC (2026-12-18 night)
+
+AB trajectory read: arrival mostly worked (menu -> 設定 item
+or Ctrl+,) and broke at seams -- toggle-noun pressed
+Calculator f(x) twice (core_label "f" substring of
+"preferences"), Ctrl+, burned its once-only guard on a
+still-loading empty Software snapshot, Nautilus menu cycling
+never tried Ctrl+H, Maps measurement sel options absent from
+tree, Ptyxis prefs dialog titled 設定 triggered the GNOME
+Settings wm audible-bell native, target toggle labels
+(行番号/シャッター音) missing from lexicon, Text Editor tab
+buttons flood the node cap ahead of the prefs dialog.
+
+Implemented (general shapes, no app names):
+- `_preferences_arrival_rule` history state machine: exact
+  設定/Preferences item -> press; near-empty snapshot -> wait
+  once (do not burn Ctrl+,); menu open without item ->
+  Escape then Ctrl+,; menu never opened -> open main menu
+  (exact メインメニュー preferred over folder/view toggles);
+  menu opened+closed without item -> Ctrl+,; Ctrl+, sent
+  without dialog -> reopen menu once.  Arrival = 設定 dialog
+  with chk/sel controls ends the rule.
+- `_hidden_files_rule`: explicit show-hidden-files -> Ctrl+H
+  once (file-manager convention).
+- `_sel_value_rule`: unique label-matching sel + explicit
+  "set X to Y" -> sel verb with ja lexicon value
+  (metric -> メートル法), options-absent tolerant.
+- `_label_matches_task` short-core guard: core contained in
+  a fragment only counts at len>=3 (f(x) fix); fragment-in-
+  label still counts (音 in シャッター音).
+- Lexicon: line numbers/行番号, shutter/シャッター,
+  sound/音, thousands/桁区切り, hidden/隠しファイル,
+  measurement/測量単位, metric/メートル法, bell, bits,
+  notification/通知, link/リンク, zeroes/ゼロ,
+  snippets/スニペット, properties/プロパティ etc.
+- `_settings_context`: bare 設定 window title is GNOME
+  Settings proof only as sole window (app prefs dialogs are
+  also titled 設定 beside their main window).
+- atspi retention: dialog/alert and 設定/Preferences-titled
+  windows convert first (node-cap budget priority, raw order
+  restored); duplicate same-label btn capped at 3/window
+  (タブを閉じる flood).
+923 tests (skip 4) + preflight; tests/
+test_preferences_arrival.py (11).
+
+Set AC fresh freeze `b703a545…` (Calculator show-zeroes,
+Text Editor snippets, Files create-link, Software
+only-free-apps, System Monitor solaris-mode, Papers
+night-mode, Loupe show-properties, Ptyxis visual-bell;
+chosen from .desktop + gsettings key names only, AB
+keys/labels excluded), dynabook 3B CPU `-ngl 0 -t 8`,
+MT-ChatML default, diff zip `9a7618db…` SHA-verified
+local/7820/dynabook over ab-src copy, frozen sha unchanged
+on dynabook, preflight + freeze/arrival tests OK on
+dynabook, EXIT:0/PROBE-EXIT:0/EXIT2:0, stderr 0 both,
+llama stopped, gsettings restored to pre-run values,
+toolkit-accessibility true, ssh `-n`, gemini untouched,
+7820 lock removed.
+
+- no-pack: **2/8** (36 decodes, 27 rule steps; both passes
+  decode 0 arrival+toggle-noun)
+- with-pack: **2/8** (49 decodes, 28 rule steps; pack
+  effect 0, same 2 passes)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| calculator-show-zeroes-on | ✓ 0/4 arrival+toggle | ✓ 0/4 arrival+toggle |
+| texteditor-snippets-on | ✗ 5/4 arrived, target absent | ✗ 5/4 |
+| nautilus-create-link-on | ✓ 0/4 arrival+toggle | ✓ 0/4 arrival+toggle |
+| software-only-free-apps-on | ✗ 6/2 empty snapshot | ✗ 6/2 |
+| sysmon-solaris-mode-off | ✗ 4/4 arrived, target absent | ✗ 15/5 |
+| papers-night-mode-on | ✗ 3/4 About dialog | ✗ 5/4 |
+| loupe-show-properties-on | ✗ 0/3 toggle no flip | ✗ 0/3 |
+| ptyxis-visual-bell-off | ✗ 18/2 subpage target | ✗ 18/2 |
+
+Reading: arrival is now deterministic where a menu/shortcut
+exists (Calculator/Files close decode-0 on fresh literals;
+Text Editor/System Monitor/Ptyxis all reached the prefs
+dialog).  The wall moved inside the dialog: target on a
+subpage/below fold (snippets, solaris, visual bell in
+振る舞い), empty-snapshot app (Software), wrong menu item
+(Papers About), chk that does not flip the backend (Loupe
+画像のプロパティー).  WM native misfire did not recur.
+False success 0.  Series: ...AA 6/8 / 6/8 pack -> AB 1/8 /
+1/8 pack -> AC 2/8 / 2/8 pack (fresh, non-Settings).
+Next shapes: prefs subpage/page-btn exploration, below-fold
+prefs scroll, empty-app wait/relaunch.  Raw logs on
+dynabook: `~/aios-unknown-ac-results.jsonl`,
+`-pack-results.jsonl`, trajectory logs, packs in
+`~/aios-ac-packs/`.
+
+## Prefs-dialog interior exploration; set AD (2026-12-18 night)
+
+AC wall was inside the arrived prefs dialog (subpage/page/
+below-fold target).  Implemented `_prefs_explore_rule`
+(general shape, no app names): scroll-bar-to-max once per
+bar in the prefs window, bounded Tab walk when no bar,
+press unvisited page buttons forward from the current page
+(toggle-button chk off / unfocused page-tab/list/tree btn,
+else a >=2 short plain-btn page list; visited = path-id in
+history), back once after subpage exhaustion; destructive/
+commit/excluded labels never pressed, visible target
+declines to toggle-noun, GNOME Settings excluded.
+Lexicon: sidebar/restore/session/spelling/highlight/
+current line/margin/smooth/geolocation/week/ratings.
+Agent Tab loop-breaker exemption extended to prefs-explore.
+939 tests (skip 4) + preflight at freeze;
+tests/test_prefs_explore.py (8).
+
+Set AD fresh freeze `d2cda9dc…` (Maps show-scale, Text
+Editor highlight-current-line, Files location-entry,
+Software show-ratings, System Monitor show-dependencies,
+Papers links-zoom, Ptyxis restore-session, Clocks
+geolocation; chosen from .desktop + gsettings key names
+only, AB/AC keys excluded, all 8 type-b probe-verified),
+dynabook 3B CPU `-ngl 0 -t 8`, MT-ChatML default, diff zip
+`8cb64ee5…` SHA-verified local/7820/dynabook over ac-src
+copy, frozen sha unchanged on dynabook, preflight + subset
+tests OK on dynabook, EXIT:0/PROBE-EXIT:0/EXIT2:0, stderr
+0 both, llama stopped, gsettings restored to each run's
+pre-run values (show-scale ended true from the no-pack
+pass), ssh `-n`, gemini untouched, 7820 lock removed.
+
+- no-pack: **1/8** (25 decodes, 42 rule steps; Maps pass
+  decode 0 arrival+toggle-noun)
+- with-pack: **1/8** (28 decodes, 38 rule steps; pack
+  effect 0, same pass)
+
+| task | no-pack dec/rule | with-pack dec/rule |
+|---|---|---|
+| maps-show-scale-on | ✓ 0/4 arrival+toggle | ✓ 0/4 |
+| texteditor-highlight-current-line-on | ✗ 0/6 L2 ambiguous twin | ✗ 0/5 |
+| nautilus-location-entry-on | ✗ 4/2 L4 | ✗ 4/2 |
+| software-show-ratings-on | ✗ 6/2 L3 empty app | ✗ 6/2 |
+| sysmon-show-dependencies-on | ✗ 4/4 L3 | ✗ 4/4 |
+| papers-links-zoom-on | ✗ 5/4 L4 | ✗ 5/4 |
+| ptyxis-restore-session-off | ✗ 3/17 explore burn | ✗ 6/14 |
+| clocks-geolocation-off | ✗ 3/3 L4 | ✗ 3/3 |
+
+Reading: prefs-explore fired only in Ptyxis, where it
+mechanically walked 7 page toggle-buttons + scroll + back
++ 6 Tabs and burned max_steps without the target ever
+becoming visible/matching -- page ids renumber per page,
+so the candidate-count bound reset.  Post-AD bound by
+history totals (chk-on cap, Tab cap 6; 940 tests), to be
+measured on fresh set AE, not AD rerun.  Other failures
+are pre-existing seams: ambiguous same-label chk twin in
+live resolution (Text Editor 現在行を強調表示), empty
+Software snapshot, arrival reopening the menu after the
+prefs item press (Sysmon/Papers), wrong menu item
+(Clocks 追加).  False success 0.  Series: ...AB 1/8 /
+1/8 pack -> AC 2/8 / 2/8 pack -> AD 1/8 / 1/8 pack
+(fresh, non-Settings).  Raw logs on dynabook:
+`~/aios-unknown-ad-results.jsonl`, `-pack-results.jsonl`,
+trajectory logs, packs in `~/aios-ad-packs/`.

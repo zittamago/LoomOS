@@ -275,6 +275,7 @@ def compress_context(task: str, *, repo_map: str = "",
                      error_log: str = "", failed_attempts=(),
                      max_input_tokens: int = 1500,
                      summarizer: Optional[Callable[[str], str]] = None,
+                     include_memo_instruction: bool = True,
                      ) -> CompressedContext:
     """防波堤1: deterministic compression first (repo-map excerpt,
     error core 3 lines, <=3 failed attempts), optional local-3B
@@ -292,9 +293,10 @@ def compress_context(task: str, *, repo_map: str = "",
     if attempts:
         sections.append("ALREADY TRIED AND FAILED:\n" + "\n".join(
             f"{i}. {a[:300]}" for i, a in enumerate(attempts, 1)))
-    sections.append(
-        "Reply with a memo only (<=300 tokens): root cause, files to "
-        "touch, new/changed signatures, steps. No code, no patch.")
+    if include_memo_instruction:
+        sections.append(
+            "Reply with a memo only (<=300 tokens): root cause, files to "
+            "touch, new/changed signatures, steps. No code, no patch.")
     text = redact("\n\n".join(sections))
     if summarizer is not None:
         try:
